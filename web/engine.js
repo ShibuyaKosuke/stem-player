@@ -1,0 +1,220 @@
+/* 再生エンジン（音声スレッドで動く）。
+   全ステムを1つの再生位置から読むので、速度変更や区間リピート中もステム同士はずれない。
+
+   速度変更は時間領域で行う。音は常に元の速さで読み（＝音程は変わらない）、本来の位置
+   (ideal) との差がたまったら、波形の形が似た場所へクロスフェードで飛んで差を埋める。
+   打音を二重に鳴らしたり飛ばしたりしないよう、アタックを含む範囲では飛ばない。 */
+const RATE = 44100;
+const JUMP_FADE = 256;    // シークとリピートのつなぎ（約6ms）
+const SPLICE_FADE = 768;  // 速度変更のつなぎ（約17ms）
+const DRIFT = 700;        // 差がこれを超えたら飛び先を探す（約16ms）
+const OVERSHOOT = 350;    // 少し行き過ぎた所を狙い、前後のずれを均等にする
+const MAX_DRIFT = 3600;   // アタックを避けて待つ限度（約80ms）
+const RADIUS = 450;       // 飛び先を探す幅
+const MATCH = 1024;       // 波形の似かたを比べる長さ
+const GATE = 256;         // 再生・停止時のフェード
+const ONSET_FRAME = 256;
+
+class StemEngine {
+  constructor() {
+    this.rate = 1;
+    this.loop = null;
+    this.load([], new Uint8Array(0), 0);
+  }
+
+  load(stems, onsets, length) {
+    this.stems = stems; // { l, r: Int16Array, gain, target }
+    this.length = length;
+    // 累積和にして、範囲内のアタックの有無をすぐ調べられるようにする
+    this.onsetSum = new Uint32Array(onsets.length + 1);
+    for (let i = 0; i < onsets.length; i++) this.onsetSum[i + 1] = this.onsetSum[i] + onsets[i];
+    this.playing = false;
+    this.ended = false;
+    this.gate = 0;
+    this.fade = null;
+    this.pending = null;
+    this.loop = null;
+    this.place(0);
+  }
+
+  /** 無音の状態で再生位置を決める。 */
+  place(ideal) {
+    this.ideal = ideal;
+    this.pos = Math.round(ideal);
+    this.markLoop();
+  }
+
+  markLoop() { this.inLoop = !!this.loop && this.ideal < this.loop.end; }
+
+  seek(sample) {
+    if (this.gate === 0) { this.fade = null; this.pending = null; this.place(sample); }
+    else this.pending = sample; // 鳴っている間はクロスフェードで移る
+  }
+
+  setLoop(loop) { this.loop = loop; this.markLoop(); }
+
+  setRate(rate) { this.rate = rate; }
+
+  startFade(to, length) {
+    this.fade = { from: this.pos, length, done: 0 };
+    this.pos = to;
+  }
+
+  hasOnset(from, to) {
+    const last = this.onsetSum.length - 1;
+    const a = Math.min(last, Math.max(0, Math.floor(from / ONSET_FRAME)));
+    const b = Math.min(last, Math.max(0, Math.floor(to / ONSET_FRAME) + 1));
+    return this.onsetSum[b] > this.onsetSum[a];
+  }
+
+  mono(start, length) {
+    const out = new Float32Array(length);
+    const a = Math.max(0, -start), b = Math.min(length, this.length - start);
+    for (const { l, r, target } of this.stems) {
+      if (target < 0.001) continue;
+      for (let i = a; i < b; i++) out[i] += (l[start + i] + r[start + i]) * target;
+    }
+    return out;
+  }
+
+  /** 必要なら、本来の位置に近く波形の似た場所へ飛ぶ。 */
+  splice() {
+    const drift = this.ideal - this.pos, size = Math.abs(drift);
+    if (this.rate === 1) { // 等速に戻ったら、ずれを解消して元の音をそのまま鳴らす
+      if (size >= 1) this.startFade(Math.round(this.ideal), SPLICE_FADE);
+      else this.ideal = this.pos;
+      return;
+    }
+    if (size < DRIFT) return;
+    if (this.inLoop && this.ideal > this.loop.end - 2 * SPLICE_FADE * this.rate) return;
+    const centre = Math.round(drift + Math.sign(drift) * OVERSHOOT);
+    if (size < MAX_DRIFT && this.hasOnset(Math.min(this.pos, this.pos + centre), Math.max(this.pos, this.pos + centre) + SPLICE_FADE)) return;
+
+    const reference = this.mono(this.pos, MATCH);
+    const area = this.mono(this.pos + centre - RADIUS, MATCH + 2 * RADIUS);
+    const score = (shift, step) => {
+      let dot = 0, energy = 1;
+      for (let i = 0; i < MATCH; i += step) {
+        const v = area[shift + i];
+        dot += reference[i] * v;
+        energy += v * v;
+      }
+      return dot / Math.sqrt(energy);
+    };
+    let best = RADIUS, top = score(RADIUS, 4) + 1e-6;
+    for (let shift = 0; shift <= 2 * RADIUS; shift += 4) {
+      const s = score(shift, 4);
+      if (s > top) { top = s; best = shift; }
+    }
+    let fine = best;
+    top = -Infinity;
+    for (let shift = Math.max(0, best - 3); shift <= Math.min(2 * RADIUS, best + 3); shift++) {
+      const s = score(shift, 1);
+      if (s > top) { top = s; fine = shift; }
+    }
+    this.startFade(this.pos + centre - RADIUS + fine, SPLICE_FADE);
+  }
+
+  process(left, right) {
+    const total = left.length;
+    left.fill(0); right.fill(0);
+    let at = 0;
+    while (at < total) {
+      if (!this.playing && this.gate === 0) return;
+      if (this.pending != null && !this.fade) {
+        this.startFade(Math.round(this.pending), JUMP_FADE);
+        this.ideal = this.pending;
+        this.pending = null;
+        this.markLoop();
+      }
+      let count = total - at;
+      if (this.inLoop && this.pending == null) {
+        // つなぎが終わった瞬間に区間の頭が来るよう、少し手前から移り始める
+        const left = (this.loop.end - JUMP_FADE * this.rate - this.ideal) / this.rate;
+        if (left < 0.5) {
+          const late = Math.max(0, Math.round(-left));
+          this.startFade(Math.round(this.loop.start) - JUMP_FADE + late, JUMP_FADE);
+          this.ideal = this.loop.start + (late - JUMP_FADE) * this.rate;
+        } else count = Math.min(count, Math.max(1, Math.round(left)));
+      }
+      if (!this.fade && (this.rate !== 1 || this.ideal !== this.pos)) this.splice();
+      if (this.fade) count = Math.min(count, this.fade.length - this.fade.done);
+      this.mix(left, right, at, count);
+      this.pos += count;
+      this.ideal += count * this.rate;
+      at += count;
+      if (this.ideal >= this.length) {
+        this.playing = false; this.ended = true; this.gate = 0; this.fade = null;
+        this.place(this.length);
+      }
+    }
+  }
+
+  mix(left, right, at, count) {
+    const { fade, pos } = this;
+    const smoothing = 1 - Math.exp(-count / 441);
+    for (const stem of this.stems) {
+      const g0 = stem.gain;
+      let g1 = g0 + (stem.target - g0) * smoothing;
+      if (Math.abs(g1 - stem.target) < 1e-4) g1 = stem.target;
+      stem.gain = g1;
+      if (g0 === 0 && g1 === 0) continue;
+      const { l, r } = stem, slope = (g1 - g0) / count / 32768, base = g0 / 32768;
+      for (let i = 0; i < count; i++) {
+        const gain = base + slope * i, p = pos + i;
+        let a = l[p] || 0, b = r[p] || 0; // 範囲外はundefinedなので0になる
+        if (fade) {
+          const w = 0.5 - 0.5 * Math.cos(Math.PI * (fade.done + i + 0.5) / fade.length), q = fade.from + i;
+          a = a * w + (l[q] || 0) * (1 - w);
+          b = b * w + (r[q] || 0) * (1 - w);
+        }
+        left[at + i] += a * gain;
+        right[at + i] += b * gain;
+      }
+    }
+    if (fade) {
+      fade.from += count;
+      fade.done += count;
+      if (fade.done >= fade.length) this.fade = null;
+    }
+    const goal = this.playing ? 1 : 0;
+    if (this.gate !== goal) {
+      const step = (goal ? 1 : -1) / GATE;
+      for (let i = at; i < at + count; i++) {
+        this.gate = Math.min(1, Math.max(0, this.gate + step));
+        left[i] *= this.gate; right[i] *= this.gate;
+      }
+    }
+  }
+}
+
+if (typeof registerProcessor === 'function') {
+  registerProcessor('stem-engine', class extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.engine = new StemEngine();
+      this.ticket = 0; // どの操作まで反映済みの位置かを画面側へ伝える
+      this.blocks = 0;
+      this.port.onmessage = ({ data }) => {
+        const e = this.engine;
+        if (data.ticket) this.ticket = data.ticket;
+        if (data.type === 'load') e.load(data.stems.map(s => ({ ...s, gain: 1, target: 1 })), data.onsets, data.length);
+        else if (data.type === 'gains') e.stems.forEach((s, i) => { s.target = data.gains[i]; });
+        else if (data.type === 'play') { e.seek(data.at * RATE); e.ended = false; e.playing = true; }
+        else if (data.type === 'pause') e.playing = false;
+        else if (data.type === 'seek') e.seek(data.at * RATE);
+        else if (data.type === 'rate') e.setRate(data.rate);
+        else if (data.type === 'loop') e.setLoop(data.loop && { start: data.loop.start * RATE, end: data.loop.end * RATE });
+      };
+    }
+    process(_, [out]) {
+      const e = this.engine;
+      e.process(out[0], out[1]);
+      if (e.ended || (e.playing && ++this.blocks % 4 === 0)) {
+        this.port.postMessage({ at: (e.pending ?? e.ideal) / RATE, ended: e.ended, ticket: this.ticket });
+        e.ended = false;
+      }
+      return true;
+    }
+  });
+}

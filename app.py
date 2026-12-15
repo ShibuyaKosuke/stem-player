@@ -1,0 +1,138 @@
+"""Stem Player: ローカルサーバーを立て、ネイティブウィンドウで表示する。
+
+--serve を付けるとウィンドウを開かず、ブラウザ確認用にURLだけ表示する。
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.parse import parse_qs, unquote, urlparse
+
+# Finderから起動するとHomebrewのパスが通っていない
+os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
+
+from separator import Library  # noqa: E402
+
+WEB = Path(__file__).parent / "web"
+PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+         "/engine.js": ("engine.js", "text/javascript"),
+         "/style.css": ("style.css", "text/css")}
+library = Library()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def allowed(self):
+        # 他のWebサイトからこのサーバーを操作されないようにする
+        host = self.headers.get("Host", "").split(":")[0]
+        if host not in ("127.0.0.1", "localhost"):
+            return False
+        return self.command == "GET" or self.headers.get("X-Stem-Player") == "1"
+
+    def reply(self, data, status=200):
+        self.send_body(json.dumps(data, ensure_ascii=False).encode(), "application/json", status)
+
+    def send_body(self, body, mime, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", mime + ("; charset=utf-8" if "audio" not in mime else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.reply({"error": "forbidden"}, 403)
+        path = urlparse(self.path).path
+        if path in PAGES:
+            name, mime = PAGES[path]
+            return self.send_body((WEB / name).read_bytes(), mime)
+        if path == "/api/songs":
+            return self.reply(library.list())
+        parts = path.strip("/").split("/")
+        if len(parts) == 5 and parts[:2] == ["api", "songs"] and parts[3] == "stems":
+            file = library.stem_path(parts[2], parts[4])
+            if file and file.exists():
+                return self.send_audio(file)
+        if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "beats":
+            file = library.beats_path(parts[2])
+            if file and file.exists():
+                return self.send_body(file.read_bytes(), "application/json")
+        self.reply({"error": "見つかりません"}, 404)
+
+    def send_audio(self, file):
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/flac")
+        self.send_header("Content-Length", str(file.stat().st_size))
+        self.end_headers()
+        try:
+            with file.open("rb") as f:
+                shutil.copyfileobj(f, self.wfile)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # 読み込み中に別の曲へ切り替えた
+
+    def do_POST(self):
+        if not self.allowed():
+            return self.reply({"error": "forbidden"}, 403)
+        url = urlparse(self.path)
+        parts = url.path.strip("/").split("/")
+        if url.path == "/api/songs":
+            query = parse_qs(url.query)
+            try:
+                song = library.create(query["name"][0], query["model"][0], self.rfile,
+                                      int(self.headers["Content-Length"]))
+            except (KeyError, TypeError, ValueError, OSError) as e:
+                self.close_connection = True
+                return self.reply({"error": str(e)}, 400)
+            return self.reply(song, 201)
+        if len(parts) == 4 and parts[:2] == ["api", "songs"]:
+            song_id, action = unquote(parts[2]), parts[3]
+            if action == "retry" and library.retry(song_id):
+                return self.reply({"ok": True})
+            if action == "analyze" and library.analyze(song_id):
+                return self.reply({"ok": True})
+            if action == "adjust":
+                query = parse_qs(url.query)
+                try:
+                    first = float(query["first"][0]) if "first" in query else None
+                    if library.adjust(song_id, first, float(query["scale"][0])):
+                        return self.reply({"ok": True})
+                except (KeyError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
+            if action == "delete" and library.delete(song_id):
+                return self.reply({"ok": True})
+            if action == "reveal" and (folder := library.folder(song_id)):
+                stems = folder / "stems"
+                subprocess.run(["open", stems if stems.exists() else folder])
+                return self.reply({"ok": True})
+        self.reply({"error": "見つかりません"}, 404)
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    url = f"http://127.0.0.1:{server.server_port}/"
+    try:
+        if "--serve" in sys.argv:
+            print(url, flush=True)
+            server.serve_forever()
+        else:
+            import webview
+            Thread(target=server.serve_forever, daemon=True).start()
+            webview.create_window("Stem Player", url, width=1180, height=760, min_size=(820, 520),
+                                  background_color="#16191d")
+            webview.start()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        library.shutdown()
+
+
+if __name__ == "__main__":
+    main()

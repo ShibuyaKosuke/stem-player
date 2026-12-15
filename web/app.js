@@ -1,0 +1,542 @@
+const $ = id => document.getElementById(id);
+const STEMS = {
+  vocals: ['ボーカル', '#ef7d95'], drums: ['ドラム', '#f2b84b'], bass: ['ベース', '#6fb7e9'],
+  guitar: ['ギター', '#8fce7a'], piano: ['ピアノ', '#b79cf0'], other: ['その他', '#a9b3bd'],
+};
+const MODELS = { htdemucs: '4パート', htdemucs_ft: '4パート高音質', htdemucs_6s: '6パート' };
+
+async function api(path, options = {}) {
+  const res = await fetch('/api/songs' + path, { ...options, headers: { 'X-Stem-Player': '1' } });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '通信に失敗しました');
+  return data;
+}
+const post = (id, action) => api(`/${id}/${action}`, { method: 'POST' });
+// 中身を書き換えると、WebKitでは押している途中のボタンのclickが消える。変化したときだけ更新する
+const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/* ---------- 再生 ----------
+   音を作るのは engine.js（音声スレッド）。ここでは指示を送り、報告された位置を表示に使う。 */
+// Demucsの出力と同じ44.1kHzに固定し、リサンプリングを避ける
+const ctx = new AudioContext({ sampleRate: 44100 });
+const master = ctx.createGain();
+master.connect(ctx.destination);
+const engineReady = ctx.audioWorklet.addModule('engine.js').then(() => {
+  const node = new AudioWorkletNode(ctx, 'stem-engine', { numberOfInputs: 0, outputChannelCount: [2] });
+  node.port.onmessage = ({ data }) => {
+    if (data.ticket !== player.ticket || !player.playing) return; // 操作前の古い報告
+    player.position = data.at;
+    if (data.ended) player.playing = false;
+  };
+  node.connect(master);
+  return node;
+});
+
+const player = {
+  node: null, ticket: 0, tracks: [], duration: 0, position: 0, playing: false, rate: 1,
+  loop: null, // { start, end, on } 秒
+  send(type, data = {}, transfer = []) {
+    this.node?.postMessage({ type, ticket: ++this.ticket, ...data }, transfer);
+  },
+  async toggle() {
+    if (!this.tracks.length) return;
+    if (this.playing) { this.playing = false; this.send('pause'); return; }
+    const tracks = this.tracks;
+    await ctx.resume();
+    if (this.playing || tracks !== this.tracks) return;
+    if (this.position >= this.duration - 0.05) this.position = this.loop?.on ? this.loop.start : 0;
+    this.playing = true;
+    this.send('play', { at: this.position });
+  },
+  seek(seconds) {
+    this.position = Math.max(0, Math.min(this.duration, seconds));
+    this.send('seek', { at: this.position });
+  },
+  setRate(rate) { this.rate = rate; this.send('rate', { rate }); },
+  setLoop(loop) {
+    this.loop = loop;
+    this.send('loop', { loop: loop?.on ? { start: loop.start, end: loop.end } : null });
+    if (loop?.on && (this.position < loop.start || this.position >= loop.end)) this.seek(loop.start);
+  },
+  unload() {
+    if (!this.tracks.length) return;
+    this.playing = false;
+    this.send('load', { stems: [], onsets: new Uint8Array(0), length: 0 }); // メモリを解放する
+    this.tracks = []; this.position = this.duration = 0; this.loop = null;
+  },
+  mix() {
+    const solo = this.tracks.some(t => t.solo);
+    const gains = this.tracks.map(t => {
+      const silent = t.mute || (solo && !t.solo);
+      t.lane.classList.toggle('silent', silent);
+      return silent ? 0 : t.volume;
+    });
+    this.send('gains', { gains });
+  },
+};
+
+/** 打音などのアタックがある場所を256サンプルごとに印す。速度変更のつなぎ目を避けるのに使う。 */
+function findOnsets(stems, length) {
+  const frames = Math.ceil(length / 256), energy = new Float64Array(frames), onsets = new Uint8Array(frames);
+  for (const { l, r } of stems) {
+    let previous = 0;
+    for (let i = 0; i < length; i++) {
+      const v = l[i] + r[i], d = v - previous; // 差分をとって高い音（アタック）を強調する
+      energy[i >> 8] += d * d;
+      previous = v;
+    }
+  }
+  for (let i = 4; i < frames; i++) {
+    const before = (energy[i - 1] + energy[i - 2] + energy[i - 3] + energy[i - 4]) / 4;
+    if (energy[i] > 256 * 90000 && energy[i] > before * 4) onsets[i] = 1;
+  }
+  return onsets;
+}
+
+/* ---------- 小節 ---------- */
+const bars = { songId: null, data: null, list: [], bpm: 0 };
+
+/** 検出結果と手動補正から小節の一覧を作る。各小節は { number, beats: [秒] }。 */
+function buildBars({ beats, downbeats }, first, scale) {
+  if (beats.length < 2 || !downbeats.length) return { list: [], bpm: 0 };
+  const nearest = t => beats.reduce((best, b, i) => Math.abs(b - t) < Math.abs(beats[best] - t) ? i : best, 0);
+  const downs = [...new Set(downbeats.map(nearest))];
+  const origin = first == null ? downs[0] : nearest(first);
+  // 指定された拍が小節頭でなければ、全体の小節頭を同じ拍数だけずらす
+  const shift = origin - (downs.findLast(i => i <= origin) ?? downs[0]);
+  const starts = downs.map(i => i + shift).filter(i => i >= 0 && i < beats.length);
+  let groups = starts.map((s, i) => beats.slice(s, starts[i + 1] ?? beats.length));
+  let start = starts.indexOf(origin);
+
+  if (scale === 2) { // 拍の間を補って、1小節を2小節に分ける
+    groups = groups.flatMap((g, i) => {
+      const last = g.at(-1), next = groups[i + 1]?.[0] ?? last + (g.length > 1 ? last - g.at(-2) : beats.at(-1) - beats.at(-2));
+      const fine = g.flatMap((t, k) => [t, (t + (g[k + 1] ?? next)) / 2]);
+      return [fine.slice(0, g.length), fine.slice(g.length)];
+    });
+    start *= 2;
+  } else if (scale === 0.5) { // 1小節目を起点に2小節ずつまとめ、拍を1つおきにする
+    const merged = [];
+    for (let i = start % 2 ? -1 : 0; i < groups.length; i += 2) {
+      merged.push([...(groups[i] ?? []), ...(groups[i + 1] ?? [])].filter((_, k) => k % 2 === 0));
+    }
+    start = Math.ceil(start / 2);
+    groups = merged;
+  }
+  // 検出時刻は20ms刻みなので、外れ値を除いた平均からテンポを出す
+  const gaps = beats.slice(1).map((b, i) => b - beats[i]).sort((a, b) => a - b);
+  const middle = gaps.slice(Math.floor(gaps.length * 0.1), Math.ceil(gaps.length * 0.9));
+  return {
+    list: groups.map((g, i) => ({ number: i - start + 1, beats: g })),
+    bpm: 60 * scale * middle.length / middle.reduce((a, b) => a + b, 0),
+  };
+}
+
+const currentSong = () => songs.find(s => s.id === selected);
+const barAt = t => bars.list.findLast(b => b.beats[0] <= t + 0.005);
+
+function rebuildBars() {
+  const song = currentSong();
+  Object.assign(bars, bars.data && song ? buildBars(bars.data, song.first_beat, song.bar_scale) : { list: [], bpm: 0 });
+  if (song) {
+    $('scale').value = song.bar_scale;
+    $('reset-bars').hidden = song.first_beat == null && song.bar_scale === 1;
+  }
+  showTempo();
+  setText('bar-total', `/ ${bars.list.at(-1)?.number ?? 0} 小節`);
+  showBars();
+  showLoop();
+  drawAll();
+}
+
+function showTempo() {
+  setText('bpm', `約${Math.round(bars.bpm * player.rate)} BPM`);
+  setText('speed-value', `${Math.round(player.rate * 100)}%`);
+  $('speed').value = Math.round(player.rate * 100);
+}
+
+function showBars() {
+  const song = currentSong(), ready = bars.list.length > 0;
+  $('bars-ready').hidden = !ready;
+  $('analyze').hidden = song?.beats !== 'error';
+  setText('bars-note', ready ? '' : song?.beats === 'error' ? '小節を解析できませんでした。'
+    : bars.data ? '拍を検出できない曲のため、小節は表示できません。' : '小節を解析しています…');
+}
+
+/** 解析が終わっていれば結果を読み込む。再生は止めない。 */
+async function syncBars() {
+  const song = currentSong();
+  if (!song || !player.tracks.length) return;
+  if (bars.songId !== song.id) { bars.songId = song.id; bars.data = null; rebuildBars(); }
+  if (song.beats === 'done' && !bars.data) {
+    try {
+      const data = await api(`/${song.id}/beats`);
+      if (bars.songId === song.id && !bars.data) { bars.data = data; rebuildBars(); }
+    } catch { /* 次回の更新で再試行する */ }
+  } else showBars();
+}
+
+async function adjustBars(first, scale) {
+  const song = currentSong();
+  try {
+    await api(`/${song.id}/adjust?scale=${scale}${first == null ? '' : `&first=${first}`}`, { method: 'POST' });
+    await refresh();
+  } catch (e) { alert(e.message); }
+  rebuildBars();
+}
+
+function moveBar(direction) {
+  const now = player.position;
+  if (!bars.list.length) return player.seek(now + direction * 5);
+  if (direction > 0) {
+    const next = bars.list.find(b => b.beats[0] > now + 0.01);
+    if (next) player.seek(next.beats[0]);
+  } else { // 小節の途中ならその頭へ、頭の直後なら前の小節へ
+    player.seek(bars.list.findLast(b => b.beats[0] < now - 0.4)?.beats[0] ?? 0);
+  }
+}
+
+/* ---------- 区間リピート ---------- */
+const barEnd = i => bars.list[i + 1]?.beats[0] ?? player.duration;
+const clampIndex = i => Math.max(0, Math.min(bars.list.length - 1, i));
+/** 区間を小節の並び順（先頭と末尾、両端を含む）で表す。 */
+function loopBars() {
+  const { start, end } = player.loop;
+  const at = t => clampIndex(bars.list.findLastIndex(b => b.beats[0] <= t));
+  return [at(start + 0.02), at(end - 0.02)];
+}
+
+function setLoopBars(a, b) {
+  const [from, to] = [clampIndex(Math.min(a, b)), clampIndex(Math.max(a, b))];
+  changeLoop({ start: bars.list[from].beats[0], end: barEnd(to), on: true });
+}
+
+function changeLoop(loop) { player.setLoop(loop); showLoop(); }
+
+function toggleLoop() {
+  const { loop } = player;
+  if (loop) changeLoop({ ...loop, on: !loop.on });
+  else if (bars.list.length) { // 区間が未指定なら、今の小節から4小節
+    const i = clampIndex(bars.list.indexOf(barAt(player.position)));
+    setLoopBars(i, i + 3);
+  } else changeLoop({ start: Math.min(player.position, Math.max(0, player.duration - 1)), end: Math.min(player.duration, player.position + 8), on: true });
+}
+
+function showLoop() {
+  const { loop, duration } = player;
+  $('loop').setAttribute('aria-pressed', !!loop?.on);
+  $('region').hidden = !loop;
+  $('loop-range').hidden = !loop || !bars.list.length;
+  if (!loop) return;
+  $('region').classList.toggle('off', !loop.on);
+  $('region').style.setProperty('--from', loop.start / duration);
+  $('region').style.setProperty('--size', (loop.end - loop.start) / duration);
+  if (!bars.list.length) return;
+  const [from, to] = loopBars();
+  $('loop-from').value = bars.list[from].number;
+  $('loop-to').value = bars.list[to].number;
+}
+
+function typeLoop(edited) {
+  const index = id => clampIndex($(id).valueAsNumber - bars.list[0].number);
+  let from = index('loop-from'), to = index('loop-to');
+  if (Number.isNaN(from) || Number.isNaN(to)) return showLoop();
+  if (from > to) edited === 'loop-from' ? to = from : from = to;
+  setLoopBars(from, to);
+}
+
+/** 線と番号が詰まりすぎない間隔で、表示する小節を選ぶ。 */
+function markedBars(width) {
+  if (!bars.list.length) return [];
+  const perBar = width / player.duration * (bars.list.at(-1).beats[0] - bars.list[0].beats[0]) / Math.max(1, bars.list.length - 1);
+  let every = 1;
+  while (perBar * every < 44 && every < 1024) every *= 2;
+  return bars.list.filter(b => (b.number - 1) % every === 0);
+}
+
+function drawRuler() {
+  const canvas = $('ruler')?.querySelector('canvas');
+  if (!canvas) return;
+  const scale = devicePixelRatio, width = canvas.clientWidth;
+  canvas.width = width * scale; canvas.height = canvas.clientHeight * scale;
+  const g = canvas.getContext('2d');
+  g.scale(scale, scale);
+  g.font = '11px -apple-system, sans-serif';
+  for (const bar of markedBars(width)) {
+    const x = bar.beats[0] / player.duration * width;
+    g.fillStyle = '#59626c'; g.fillRect(x, 0, 1, 24);
+    g.fillStyle = '#c3cad1'; g.fillText(bar.number, x + 4, 15);
+  }
+}
+
+function makeRuler() {
+  const ruler = document.createElement('div');
+  ruler.id = 'ruler';
+  ruler.innerHTML = '<span>小節</span><canvas title="クリック: その小節の頭へ移動 / ドラッグ: リピート区間を指定"></canvas>';
+  const canvas = ruler.querySelector('canvas');
+  const timeAt = e => {
+    const box = canvas.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * player.duration;
+  };
+  let press = null;
+  canvas.onpointerdown = e => {
+    if (e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    press = { x: e.clientX, from: timeAt(e), range: null };
+  };
+  canvas.onpointermove = e => {
+    if (!press || (!press.range && Math.abs(e.clientX - press.x) < 4)) return;
+    const now = timeAt(e), index = t => clampIndex(bars.list.indexOf(barAt(t)));
+    if (bars.list.length) {
+      const [a, b] = [index(press.from), index(now)].sort((x, y) => x - y);
+      press.range = { start: bars.list[a].beats[0], end: barEnd(b), on: true };
+    } else {
+      const start = Math.min(press.from, now, player.duration - 0.3);
+      press.range = { start, end: Math.max(press.from, now, start + 0.3), on: true };
+    }
+    player.loop = press.range; // 表示だけ更新し、離したときに再生へ反映する
+    showLoop();
+  };
+  canvas.onpointerup = e => {
+    if (!press) return;
+    const { range } = press;
+    press = null;
+    if (range) changeLoop(range);
+    else { const t = timeAt(e); player.seek(barAt(t)?.beats[0] ?? t); }
+  };
+  canvas.onpointercancel = () => { if (press?.range) changeLoop(press.range); press = null; };
+  return ruler;
+}
+
+/* ---------- 曲リスト ---------- */
+let songs = [], selected = null, shown = null, listed = null, notice = '';
+
+function renderSongs() {
+  const state = JSON.stringify([songs, selected]);
+  if (state === listed) return; // 毎秒作り直すとクリックが消える（setText参照）
+  listed = state;
+  const focused = document.activeElement?.dataset?.song;
+  $('songs').replaceChildren(...songs.map(song => {
+    const li = document.createElement('li'), button = document.createElement('button');
+    const title = document.createElement('b'), note = document.createElement('small');
+    title.textContent = button.title = song.title;
+    note.textContent = { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%` : '分割の準備中…',
+      done: MODELS[song.model], error: '失敗' }[song.status];
+    note.className = song.status;
+    button.dataset.song = song.id;
+    button.setAttribute('aria-current', song.id === selected);
+    button.append(title, note);
+    if (song.status === 'processing') {
+      const bar = document.createElement('progress');
+      bar.max = 100;
+      if (song.progress) bar.value = song.progress;
+      button.append(bar);
+    }
+    button.onclick = () => { selected = song.id; notice = ''; render(); };
+    li.append(button);
+    return li;
+  }));
+  if (focused) document.querySelector(`[data-song="${focused}"]`)?.focus();
+}
+
+function say(text, ...actions) {
+  $('message').replaceChildren(text, ...(actions.length ? [document.createElement('br')] : []), ...actions.map(([label, run]) => {
+    const b = document.createElement('button'); b.textContent = label; b.onclick = run; return b;
+  }));
+}
+
+function render() {
+  renderSongs();
+  const song = songs.find(s => s.id === selected);
+  const key = notice || !song ? notice + '|' : `${song.id}:${song.status}:${song.progress}`;
+  if (key === shown) return;
+  shown = key;
+  player.unload();
+  $('mixer').hidden = true;
+  if (notice) say(notice);
+  else if (!song) say('曲を追加すると、楽器ごとに分割して再生できます。ウィンドウへのドロップでも追加できます。');
+  else if (song.status === 'done') load(song);
+  else if (song.status === 'error') say(song.error, ['もう一度分割する', () => act(song.id, 'retry')], ['削除', () => remove(song)]);
+  else say(song.status === 'queued' ? '前の曲の分割が終わるのを待っています。'
+    : song.progress ? `「${song.title}」を分割しています… ${song.progress}%`
+      : '分割の準備をしています。初回はモデルをダウンロードするため時間がかかります。', ['中止して削除', () => remove(song)]);
+}
+
+async function refresh() {
+  try { songs = await api(''); render(); syncBars(); } catch { /* 次回の更新で復帰する */ }
+}
+async function act(id, action) {
+  try { await post(id, action); } catch (e) { alert(e.message); }
+  await refresh();
+}
+function remove(song) {
+  if (confirm(`「${song.title}」と分割したステムをゴミ箱に入れますか？`)) act(song.id, 'delete');
+}
+
+async function addFiles(files) {
+  const model = $('model').value;
+  for (const file of files) {
+    notice = `「${file.name}」を追加しています…`; render();
+    try {
+      const song = await api(`?model=${model}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+      selected = song.id;
+    } catch (e) { alert(`「${file.name}」を追加できませんでした: ${e.message}`); }
+    notice = '';
+  }
+  refresh();
+}
+
+/* ---------- ミキサー ---------- */
+async function load(song) {
+  const key = shown;
+  say('ステムを読み込んでいます…');
+  const stems = [];
+  try {
+    player.node = (await engineReady).port;
+    for (const stem of song.stems) { // 1つずつ展開し、メモリの山を小さくする
+      const res = await fetch(`/api/songs/${song.id}/stems/${stem}`);
+      if (!res.ok) throw new Error('ステムのファイルが見つかりません');
+      const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+      if (shown !== key) return; // 読み込み中に別の曲が選ばれた
+      stems.push({ l: toInt16(buffer.getChannelData(0)), r: toInt16(buffer.getChannelData(buffer.numberOfChannels - 1)) });
+    }
+  } catch (e) {
+    if (shown === key) say(`読み込めませんでした: ${e.message}`, ['削除', () => remove(song)]);
+    return;
+  }
+  $('message').replaceChildren();
+  $('title').textContent = song.title;
+  $('reveal').onclick = () => act(song.id, 'reveal');
+  $('delete').onclick = () => remove(song);
+  const length = Math.max(...stems.map(s => s.l.length));
+  player.duration = length / ctx.sampleRate;
+  player.tracks = song.stems.map((stem, i) => makeTrack(stem, findPeaks(stems[i].l)));
+  player.send('load', { stems, onsets: findOnsets(stems, length), length }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
+  player.setRate(player.rate);
+  $('lanes').replaceChildren($('playhead'), $('region'), makeRuler(), ...player.tracks.map(t => t.lane));
+  $('mixer').hidden = false;
+  player.mix();
+  bars.songId = null;
+  syncBars();
+  drawAll();
+}
+
+// ステムは16bitなので、Int16で持てば音質はそのままでメモリが半分になる
+function toInt16(samples) {
+  const out = new Int16Array(samples.length);
+  for (let i = 0; i < out.length; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round(samples[i] * 32768)));
+  return out;
+}
+
+function findPeaks(samples) {
+  const peaks = new Float32Array(Math.ceil(samples.length / 256));
+  for (let i = 0; i < samples.length; i++) peaks[i >> 8] = Math.max(peaks[i >> 8], Math.abs(samples[i]) / 32768);
+  return peaks;
+}
+
+function makeTrack(stem, peaks) {
+  const [label, color] = STEMS[stem];
+  const lane = document.createElement('div');
+  lane.className = 'lane';
+  lane.style.setProperty('--c', color);
+  lane.innerHTML = `<div class="strip"><div><strong>${label}</strong>
+    <button class="toggle mute" aria-pressed="false" aria-label="${label}をミュート" title="ミュート">M</button>
+    <button class="toggle solo" aria-pressed="false" aria-label="${label}をソロ" title="ソロ">S</button></div>
+    <input type="range" min="0" max="1" step="0.01" value="1" aria-label="${label}の音量"></div>
+    <div class="wave"><canvas></canvas></div>`;
+  const track = { stem, peaks, lane, color, volume: 1, mute: false, solo: false };
+  for (const kind of ['mute', 'solo']) {
+    const button = lane.querySelector('.' + kind);
+    button.onclick = () => { track[kind] = !track[kind]; button.setAttribute('aria-pressed', track[kind]); player.mix(); };
+  }
+  lane.querySelector('input').oninput = e => { track.volume = +e.target.value; player.mix(); };
+  const wave = lane.querySelector('.wave');
+  const seek = e => {
+    const box = wave.getBoundingClientRect();
+    player.seek((e.clientX - box.left) / box.width * player.duration);
+  };
+  wave.onpointerdown = e => { if (e.button === 0) { wave.setPointerCapture(e.pointerId); seek(e); } };
+  wave.onpointermove = e => { if (wave.hasPointerCapture(e.pointerId)) seek(e); };
+  return track;
+}
+
+function drawAll() {
+  drawRuler();
+  for (const { peaks, lane, color } of player.tracks) {
+    const canvas = lane.querySelector('canvas'), scale = devicePixelRatio;
+    const w = canvas.width = Math.round(canvas.clientWidth * scale), h = canvas.height = Math.round(canvas.clientHeight * scale);
+    const g = canvas.getContext('2d'), step = player.duration * ctx.sampleRate / 256 / w;
+    g.fillStyle = color;
+    for (let x = 0; x < w; x++) {
+      let peak = 0;
+      const end = Math.min(peaks.length, (x + 1) * step);
+      for (let i = Math.floor(x * step); i < end; i++) peak = Math.max(peak, peaks[i]);
+      const bar = Math.max(scale, peak * h * 0.92);
+      g.fillRect(x, (h - bar) / 2, 1, bar);
+    }
+    g.fillStyle = '#ffffff2e';
+    for (const bar of markedBars(canvas.clientWidth)) g.fillRect(Math.round(bar.beats[0] / player.duration * w), 0, scale, h);
+  }
+}
+
+function frame() {
+  if (player.tracks.length) {
+    const wave = player.tracks[0].lane.querySelector('.wave');
+    const ratio = player.duration ? player.position / player.duration : 0;
+    $('playhead').style.transform = `translateX(${ratio * wave.clientWidth}px)`;
+    setText('time', `${clock(player.position)} / ${clock(player.duration)}`);
+    if (bars.list.length) {
+      const now = player.position, bar = barAt(now);
+      setText('bar', bar ? String(bar.number) : '–');
+      setText('beat', bar ? `${bar.beats.findLastIndex(t => t <= now + 0.005) + 1}拍目` : '');
+    }
+    setText('play', player.playing ? '一時停止' : '再生');
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 操作 ---------- */
+$('play').onclick = () => player.toggle();
+$('rewind').onclick = () => player.seek(0);
+$('master').oninput = e => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.01);
+$('loop').onclick = toggleLoop;
+for (const id of ['loop-from', 'loop-to']) $(id).onchange = () => typeLoop(id);
+$('speed').oninput = e => { player.setRate(+e.target.value / 100); showTempo(); };
+$('speed-value').onclick = () => { player.setRate(1); showTempo(); };
+$('analyze').onclick = () => act(selected, 'analyze');
+$('set-first').onclick = () => adjustBars(player.position, currentSong().bar_scale);
+$('scale').onchange = e => adjustBars(currentSong().first_beat, +e.target.value);
+$('reset-bars').onclick = () => adjustBars(null, 1);
+$('add').onclick = () => $('file').click();
+$('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
+  const slider = e.target.type === 'range';
+  if (e.code === 'Space') player.toggle();
+  else if (e.key === 'ArrowLeft' && !slider) e.shiftKey ? player.seek(player.position - 5) : moveBar(-1);
+  else if (e.key === 'ArrowRight' && !slider) e.shiftKey ? player.seek(player.position + 5) : moveBar(1);
+  else if (e.code === 'KeyL') toggleLoop();
+  else if (e.key === 'Home' && !slider) player.seek(0);
+  else return;
+  e.preventDefault();
+});
+// ボタンにフォーカスがあるとき、スペースのkeyupでclickも発火するのを防ぐ
+addEventListener('keyup', e => { if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON') e.preventDefault(); });
+
+addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });
+addEventListener('drop', e => { e.preventDefault(); $('drop').hidden = true; addFiles([...e.dataTransfer.files]); });
+let resizing;
+// 操作欄の折り返しでも波形の高さが変わるので、ウィンドウではなく波形の領域を監視する
+new ResizeObserver(() => {
+  const lanes = player.tracks.map(t => t.lane);
+  const height = lanes.length ? lanes.at(-1).offsetTop + lanes.at(-1).offsetHeight + 'px' : '0';
+  $('playhead').style.height = $('region').style.height = height;
+  clearTimeout(resizing);
+  resizing = setTimeout(drawAll, 100);
+}).observe($('lanes'));
+
+refresh();
+setInterval(refresh, 1000);
+frame();

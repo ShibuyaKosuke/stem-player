@@ -1,0 +1,271 @@
+"""楽曲ライブラリの管理と、Demucsによる分割ジョブの実行。"""
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+LIBRARY = Path(os.environ.get("STEM_PLAYER_LIBRARY", Path.home() / "Music" / "Stem Player"))
+
+# 値は順番に実行されるモデル数（進捗率の計算に使う）
+MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
+STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
+PERCENT = re.compile(r"(\d+)%\|")
+
+
+class Library:
+    def __init__(self):
+        LIBRARY.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.songs = {}
+        self.pending = queue.Queue()
+        self.process = None
+        self.running_id = None
+        self._load()
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    # ---- 参照 ----
+    def list(self):
+        with self.lock:
+            return sorted((dict(s) for s in self.songs.values()),
+                          key=lambda s: s["created"], reverse=True)
+
+    def stem_path(self, song_id, stem):
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song or stem not in song["stems"]:
+                return None
+        return LIBRARY / song_id / "stems" / f"{stem}.flac"
+
+    def folder(self, song_id):
+        with self.lock:
+            return LIBRARY / song_id if song_id in self.songs else None
+
+    def beats_path(self, song_id):
+        with self.lock:
+            song = self.songs.get(song_id)
+            return LIBRARY / song_id / "beats.json" if song and song["beats"] == "done" else None
+
+    # ---- 操作 ----
+    def create(self, filename, model, stream, length):
+        if model not in MODELS:
+            raise ValueError("不明なモデルです")
+        name = Path(filename).name
+        song_id = uuid.uuid4().hex[:12]
+        folder = LIBRARY / song_id
+        folder.mkdir()
+        source = folder / ("source" + Path(name).suffix.lower())
+        try:
+            with source.open("wb") as out:
+                while length > 0:
+                    chunk = stream.read(min(1 << 20, length))
+                    if not chunk:
+                        raise ValueError("ファイルの受信が途中で切れました")
+                    out.write(chunk)
+                    length -= len(chunk)
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        song = {"id": song_id, "title": Path(name).stem, "model": model,
+                "source": source.name, "created": time.time(), "stems": [],
+                "status": "queued", "progress": 0, "error": None,
+                "beats": None, "first_beat": None, "bar_scale": 1}
+        with self.lock:
+            self.songs[song_id] = song
+            self._save(song)
+        self.pending.put(song_id)
+        return dict(song)
+
+    def retry(self, song_id):
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song or song["status"] != "error":
+                return False
+            song.update(status="queued", progress=0, error=None)
+            self._save(song)
+        self.pending.put(song_id)
+        return True
+
+    def analyze(self, song_id):
+        """拍の解析を予約する。"""
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song or song["status"] != "done" or song["beats"] == "queued":
+                return False
+            song["beats"] = "queued"
+            self._save(song)
+        self.pending.put(song_id)
+        return True
+
+    def adjust(self, song_id, first_beat, bar_scale):
+        """小節の数え方の手動補正を保存する。first_beatは1小節目の頭の秒数。"""
+        if bar_scale not in (0.5, 1, 2) or not (first_beat is None or 0 <= first_beat < 1e6):
+            raise ValueError("補正の値が正しくありません")
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song:
+                return False
+            song.update(first_beat=first_beat, bar_scale=bar_scale)
+            self._save(song)
+        return True
+
+    def delete(self, song_id):
+        with self.lock:
+            if not self.songs.pop(song_id, None):
+                return False
+            if self.running_id == song_id and self.process:
+                self.process.terminate()
+        folder = LIBRARY / song_id
+        trash = Path("/usr/bin/trash")
+        if not (trash.exists() and subprocess.run([trash, folder], capture_output=True).returncode == 0):
+            shutil.rmtree(folder, ignore_errors=True)
+        return True
+
+    def shutdown(self):
+        with self.lock:
+            if self.process:
+                self.process.terminate()
+
+    # ---- 内部 ----
+    def _load(self):
+        for meta in LIBRARY.glob("*/meta.json"):
+            try:
+                song = json.loads(meta.read_text())
+                if song["id"] != meta.parent.name:
+                    continue
+            except (ValueError, KeyError, TypeError):
+                continue
+            if song["status"] in ("queued", "processing"):
+                song.update(status="error", error="前回の終了時に分割が中断されました")
+            for key, value in (("beats", None), ("first_beat", None), ("bar_scale", 1)):
+                song.setdefault(key, value)
+            self.songs[song["id"]] = song
+            # 小節機能の追加前に分割した曲や、解析が中断された曲
+            if song["status"] == "done" and song["beats"] in (None, "queued"):
+                song["beats"] = None
+                self.analyze(song["id"])
+
+    def _save(self, song):
+        path = LIBRARY / song["id"] / "meta.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(song, ensure_ascii=False, indent=2))
+        tmp.replace(path)
+
+    def _worker(self):
+        while True:
+            song_id = self.pending.get()
+            with self.lock:
+                song = self.songs.get(song_id)
+                if not song:
+                    continue
+                self.running_id = song_id
+                analyzing = song["status"] == "done"
+                if not analyzing:
+                    song["status"] = "processing"
+            if analyzing:
+                self._run_analysis(song)
+                continue
+            error, stems = None, []
+            try:
+                stems = self._separate(song)
+            except Exception as e:
+                error = str(e)
+            with self.lock:
+                self.process = self.running_id = None
+                if song_id not in self.songs:  # 処理中に削除された
+                    continue
+                if error:
+                    song.update(status="error", error=error)
+                else:
+                    song.update(status="done", progress=100, stems=stems)
+                self._save(song)
+            if not error:
+                self.analyze(song_id)
+
+    def _run_analysis(self, song):
+        folder = LIBRARY / song["id"]
+        output = folder / "beats.json"
+        ok = False
+        try:
+            with self.lock:
+                if song["id"] in self.songs:
+                    self.process = subprocess.Popen(
+                        [sys.executable, str(Path(__file__).with_name("beats.py")),
+                         str(folder / "stems"), str(output)],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if self.process:
+                ok = self.process.wait() == 0 and output.exists()
+        except OSError:
+            pass
+        with self.lock:
+            self.process = self.running_id = None
+            if song["id"] in self.songs:
+                song["beats"] = "done" if ok else "error"
+                self._save(song)
+
+    def _separate(self, song):
+        folder = LIBRARY / song["id"]
+        work = folder / "work"
+        shutil.rmtree(work, ignore_errors=True)
+        command = [
+            sys.executable, "-m", "demucs", "-n", song["model"], "--flac",
+            # 既定のrescaleはステムごとに音量を変え、元のバランスが崩れる
+            "--clip-mode", "clamp",
+            "--filename", "{stem}.{ext}", "-o", str(work),
+            str(folder / song["source"]),
+        ]
+        import torch
+        if torch.backends.mps.is_available():
+            command[3:3] = ["-d", "mps"]
+        env = {**os.environ, "PYTORCH_ENABLE_MPS_FALLBACK": "1", "PYTHONUNBUFFERED": "1"}
+        with self.lock:
+            if song["id"] not in self.songs:
+                raise RuntimeError("削除されました")
+            self.process = process = subprocess.Popen(
+                command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        code, log = self._follow(process, song)
+        if code != 0:
+            shutil.rmtree(work, ignore_errors=True)
+            lines = [l for l in log if l.strip() and "%|" not in l]
+            if any("Could not load file" in l for l in lines):
+                raise RuntimeError("音声として読み込めませんでした。対応形式のファイルか確認してください")
+            raise RuntimeError("分割に失敗しました: " + (lines[-1].strip() if lines else f"終了コード {code}"))
+        stems_dir = folder / "stems"
+        shutil.rmtree(stems_dir, ignore_errors=True)
+        (work / song["model"]).rename(stems_dir)
+        shutil.rmtree(work, ignore_errors=True)
+        found = {p.stem for p in stems_dir.glob("*.flac")}
+        if not found:
+            raise RuntimeError("音声を読み込めませんでした。対応形式のファイルか確認してください")
+        return [s for s in STEM_ORDER if s in found]
+
+    def _follow(self, process, song):
+        """tqdmの出力（\\r区切り）から進捗を読み取る。"""
+        log, line, separating, finished, last = [], b"", False, 0, 0
+        while byte := process.stdout.read(1):
+            if byte not in b"\r\n":
+                line += byte
+                continue
+            text, line = line.decode(errors="replace"), b""
+            if text.strip():
+                log = (log + [text])[-40:]
+            if text.startswith("Separating track"):
+                separating = True
+            match = PERCENT.search(text)
+            # 分割開始前の%はモデルのダウンロードなので数えない
+            if separating and match:
+                percent = int(match[1])
+                if percent < last:
+                    finished += 1
+                last = percent
+                total = (finished * 100 + percent) / MODELS[song["model"]]
+                song["progress"] = min(99, int(total))
+        if line:
+            log.append(line.decode(errors="replace"))
+        return process.wait(), log

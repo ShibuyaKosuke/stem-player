@@ -1,0 +1,18 @@
+[project]
+name = "stem-player"
+version = "0.1.0"
+description = "Demucsで楽曲をステムに分割し、同期再生するmacOSアプリ"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "demucs==4.0.1",
+    # torchaudio 2.9以降は保存にtorchcodecが必要になるため固定
+    "torch==2.8.0",
+    "torchaudio==2.8.0",
+    "beat-this==1.1.0",
+    "soundfile",
+    "numpy<2.3",
+    "pywebview>=5.3",
+]
+
+[tool.uv]
+package = false
