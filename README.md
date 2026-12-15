@@ -34,3 +34,7 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 - `beats.py` 拍と小節頭の検出
 - `web/engine.js` 同期再生・リピート・速度変更（AudioWorklet）
 - `web/app.js` ほか 画面
+
+## ライセンス
+
+[MIT](LICENSE)
