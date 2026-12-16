@@ -36,6 +36,10 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 - `web/engine.js` 同期再生・リピート・速度とキーの変更（AudioWorklet）
 - `web/app.js` ほか 画面
 
+## テスト
+
+    node --test tests/*.test.mjs   # 再生エンジン（速度・キー・区間リピート）
+
 ## ライセンス
 
 [MIT](LICENSE)
