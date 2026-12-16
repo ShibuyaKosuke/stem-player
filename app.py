@@ -19,6 +19,7 @@ from separator import Library  # noqa: E402
 
 WEB = Path(__file__).parent / "web"
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+         "/chords.js": ("chords.js", "text/javascript"),
          "/engine.js": ("engine.js", "text/javascript"),
          "/style.css": ("style.css", "text/css")}
 library = Library()
@@ -68,6 +69,9 @@ class Handler(BaseHTTPRequestHandler):
             file = library.lyrics_path(parts[2])
             if file and file.exists():
                 return self.send_body(file.read_bytes(), "application/json")
+        if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "chords":
+            if data := library.chords(parts[2]):
+                return self.reply(data)
         self.reply({"error": "見つかりません"}, 404)
 
     def send_audio(self, file):
@@ -101,6 +105,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"ok": True})
             if action == "analyze" and library.analyze(song_id):
                 return self.reply({"ok": True})
+            if action == "analyze-chords" and library.analyze_chords(song_id):
+                return self.reply({"ok": True})
+            if action == "chords":
+                try:
+                    if self.edit_chords(song_id, parse_qs(url.query, keep_blank_values=True)):
+                        return self.reply({"ok": True})
+                except (KeyError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
             if action == "transcribe" and library.transcribe(song_id):
                 return self.reply({"ok": True})
             if action == "adjust":
@@ -118,6 +130,16 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.run(["open", stems if stems.exists() else folder])
                 return self.reply({"ok": True})
         self.reply({"error": "見つかりません"}, 404)
+
+    def edit_chords(self, song_id, query):
+        """mode: set（root, suffix, bassのコードにする）/ none（コードなし）/ reset（検出結果に戻す）"""
+        mode, chord = query["mode"][0], None
+        if mode not in ("set", "none", "reset"):
+            raise ValueError("不明な操作です")
+        if mode == "set":
+            chord = {"root": int(query["root"][0]), "suffix": query["suffix"][0],
+                     "bass": int(query["bass"][0]) if "bass" in query else None}
+        return library.edit_chords(song_id, int(query["from"][0]), int(query["to"][0]), chord, mode == "reset")
 
 
 def main():

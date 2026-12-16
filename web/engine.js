@@ -17,6 +17,7 @@ const RADIUS = 450;       // 飛び先を探す幅
 const MATCH = 1024;       // 波形の似かたを比べる長さ
 const GATE = 256;         // 再生・停止時のフェード
 const ONSET_FRAME = 256;
+const CLICK = 2646;       // カウントインのクリックの長さ（60ms）
 
 /** 位置xの値。キー変更中は位置が整数にならないので、前後の値から直線で補う。 */
 function read(samples, x) {
@@ -52,6 +53,8 @@ class StemEngine {
     this.gate = 0;
     this.fade = null;
     this.pending = null;
+    this.count = null;
+    this.click = null;
     this.loop = null;
     this.place(0);
   }
@@ -68,6 +71,50 @@ class StemEngine {
   seek(sample) {
     if (this.gate === 0) { this.fade = null; this.pending = null; this.place(sample); }
     else this.pending = sample; // 鳴っている間はクロスフェードで移る
+  }
+
+  /** 再生を始める。clicks（{ at: 曲の時間軸での位置, number: 何拍目か }）があれば、先に鳴らしてから曲に入る。
+     atは開始位置より前（負でもよい）。曲と同じ時間軸で進めるので、途中で速度を変えても拍は合う。 */
+  play(sample, clicks = null) {
+    this.ended = false;
+    this.playing = true;
+    if (clicks?.length) {
+      this.gate = 0;
+      this.count = { clicks, next: 0, at: clicks[0].at, end: sample };
+    } else this.count = null;
+    this.seek(sample);
+  }
+
+  pause() { this.playing = false; this.count = null; }
+
+  /** カウントイン中なら、今が何拍目か。それ以外は0。 */
+  get counting() { return this.count ? this.count.clicks[Math.max(0, this.count.next - 1)].number : 0; }
+
+  /** カウントを進め、進んだサンプル数を返す。 */
+  advanceCount(at, room) {
+    const { count } = this, click = count.clicks[count.next];
+    const wait = ((click ? Math.min(click.at, count.end) : count.end) - count.at) / this.rate;
+    if (wait < 0.5) {
+      if (click) { this.click = { from: -at, freq: click.number === 1 ? 1760 : 1175 }; count.next++; }
+      else this.count = null;
+      return 0;
+    }
+    const step = Math.min(room, Math.round(wait));
+    count.at += step * this.rate;
+    return step;
+  }
+
+  mixClick(left, right) {
+    const { click } = this;
+    if (!click) return;
+    for (let i = Math.max(0, -click.from); i < left.length; i++) {
+      const t = click.from + i;
+      if (t >= CLICK) break;
+      const v = 0.5 * Math.min(1, t / 40) * Math.exp(-t / 450) * Math.sin(2 * Math.PI * click.freq * t / RATE);
+      left[i] += v; right[i] += v;
+    }
+    click.from += left.length;
+    if (click.from >= CLICK) this.click = null;
   }
 
   setLoop(loop) { this.loop = loop; this.markLoop(); }
@@ -138,11 +185,17 @@ class StemEngine {
   }
 
   process(left, right) {
-    const total = left.length;
     left.fill(0); right.fill(0);
+    this.render(left, right);
+    this.mixClick(left, right);
+  }
+
+  render(left, right) {
+    const total = left.length;
     let at = 0;
     while (at < total) {
       if (!this.playing && this.gate === 0) return;
+      if (this.count) { at += this.advanceCount(at, total - at); continue; }
       if (this.pending != null && !this.fade) {
         this.startFade(Math.round(this.pending), JUMP_FADE);
         this.ideal = this.pending;
@@ -229,8 +282,8 @@ if (typeof registerProcessor === 'function') {
         if (data.ticket) this.ticket = data.ticket;
         if (data.type === 'load') e.load(data.stems, data.onsets, data.length);
         else if (data.type === 'gains') e.stems.forEach((s, i) => { s.target = data.gains[i]; s.panTarget = data.pans?.[i] ?? 0; });
-        else if (data.type === 'play') { e.seek(data.at * RATE); e.ended = false; e.playing = true; }
-        else if (data.type === 'pause') e.playing = false;
+        else if (data.type === 'play') e.play(data.at * RATE, data.clicks?.map(c => ({ ...c, at: c.at * RATE })));
+        else if (data.type === 'pause') e.pause();
         else if (data.type === 'seek') e.seek(data.at * RATE);
         else if (data.type === 'rate') e.setRate(data.rate);
         else if (data.type === 'pitch') e.setPitch(data.semitones);
@@ -241,7 +294,7 @@ if (typeof registerProcessor === 'function') {
       const e = this.engine;
       e.process(out[0], out[1]);
       if (e.ended || (e.playing && ++this.blocks % 4 === 0)) {
-        this.port.postMessage({ at: (e.pending ?? e.ideal) / RATE, ended: e.ended, ticket: this.ticket });
+        this.port.postMessage({ at: (e.pending ?? e.ideal) / RATE, ended: e.ended, count: e.counting, ticket: this.ticket });
         e.ended = false;
       }
       return true;

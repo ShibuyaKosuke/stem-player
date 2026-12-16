@@ -29,7 +29,7 @@ def make_song(library, **meta):
     (folder / "beats.json").write_text('{"beats": [], "downbeats": []}')
     song = {"id": SONG_ID, "title": "テスト", "model": "htdemucs", "source": "source.mp3", "created": 1,
             "stems": ["vocals", "drums"], "status": "done", "progress": 100, "error": None,
-            "beats": "done", "first_beat": None, "bar_scale": 1, **meta}
+            "beats": "done", "first_beat": None, "bar_scale": 1, "chords": "done", **meta}
     (folder / "meta.json").write_text(json.dumps(song, ensure_ascii=False))
 
 
