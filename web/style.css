@@ -77,6 +77,29 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #speed-value { width:58px; padding-inline:0; color:var(--text); font-variant-numeric:tabular-nums; }
 #region { position:absolute; top:0; left:calc(200px + (100% - 200px) * var(--from)); width:calc((100% - 200px) * var(--size)); min-width:2px; background:#4f8fd633; border-inline:1px solid #7db4f0; pointer-events:none; z-index:3; }
 #region.off { background:#8a949e1c; border-color:#8a949e80; }
+#chords { padding:0 20px 12px; display:flex; align-items:center; gap:12px; color:var(--dim); }
+#chord-lines { flex:1; min-width:0; display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:4px 0; }
+.chord-bar { display:flex; align-items:center; min-width:0; height:30px; padding-left:4px; border-left:1px solid #59626c; }
+.chord-bar:nth-child(4n) { border-right:1px solid #59626c; }
+.chord-bar small { width:22px; flex:none; align-self:start; font-size:10px; font-variant-numeric:tabular-nums; }
+.chord-bar button { flex:1 1 auto; min-width:0; padding:2px 3px; background:none; border:0; text-align:left; font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); }
+@media (max-width:1050px) { .chord-bar small { width:16px; } .chord-bar button { font-size:12px; padding-inline:2px; } }
+.chord-bar:nth-child(n+5) button { color:var(--dim); }
+.chord-bar button:hover { background:#272c32; }
+.chord-bar button[aria-current=true] { background:var(--accent); color:#221a08; }
+.chord-bar button.edited { text-decoration:underline dotted; text-underline-offset:3px; }
+#chord-edit { flex:none; }
+#chord-dialog { width:min(420px, 90vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
+#chord-dialog::backdrop { background:#0009; }
+#chord-form { display:grid; gap:12px; padding:18px 20px; }
+#chord-form h2 { font-size:15px; margin:0; }
+#chord-form p { margin:0; color:var(--dim); }
+#chord-form #chord-error { color:#ff9a8c; }
+#chord-form #chord-error:empty { display:none; }
+#chord-form label { display:grid; grid-template-columns:60px 1fr; align-items:center; }
+#chord-name { font:inherit; font-size:16px; padding:6px 8px; min-width:0; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; }
+#chord-form .actions { display:flex; gap:8px; }
+#chord-reset { margin-right:auto; }
 #lyrics { padding:0 20px 12px; display:flex; align-items:center; gap:12px; color:var(--dim); min-height:52px; }
 #lyrics-lines { flex:1; min-width:0; display:grid; }
 #lyrics .line { background:none; border:0; padding:0; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:text; -webkit-user-select:text; }

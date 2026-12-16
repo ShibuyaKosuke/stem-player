@@ -43,6 +43,12 @@
         </span>
       </div>
     </div>
+    <div id="chords" hidden>
+      <div id="chord-lines" hidden></div>
+      <span id="chords-note"></span>
+      <button id="chords-retry" hidden>もう一度解析する</button>
+      <button id="chord-edit" title="再生位置のコードを手で直します">コードを直す</button>
+    </div>
     <div id="lyrics" hidden>
       <div id="lyrics-lines">
         <button id="lyric-now" class="line" title="クリックでこの行の頭へ移動"></button>
@@ -86,7 +92,27 @@
   <p class="hint">Whisperによる自動の書き起こしです。行をクリックするとその位置へ移動します。</p>
   <ol id="lyrics-list"></ol>
 </dialog>
+<dialog id="chord-dialog" aria-labelledby="chord-dialog-title">
+  <form id="chord-form">
+    <h2 id="chord-dialog-title">コードを直す</h2>
+    <p id="chord-where"></p>
+    <label>コード <input id="chord-name" type="text" autocomplete="off" spellcheck="false" placeholder="例: F♯m7♭5、C/E、N.C."></label>
+    <label>範囲 <select id="chord-range">
+      <option value="part">この小節の中で続く間</option>
+      <option value="all">同じコードが続く間すべて</option>
+      <option value="rest">この拍から小節の終わりまで</option>
+      <option value="beat">この拍だけ</option>
+    </select></label>
+    <p id="chord-error" role="alert"></p>
+    <div class="actions">
+      <button id="chord-reset" type="button" title="選んだ範囲の修正を取り消します">検出結果に戻す</button>
+      <button id="chord-cancel" type="button">キャンセル</button>
+      <button class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
 <div id="drop" hidden>ここにドロップして追加</div>
+<script src="chords.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

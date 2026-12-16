@@ -195,6 +195,7 @@ function rebuildBars() {
   setText('bar-total', `/ ${bars.list.at(-1)?.number ?? 0} 小節`);
   showBars();
   showLoop();
+  rebuildChords();
   drawAll();
 }
 
@@ -252,6 +253,114 @@ function moveBar(direction) {
   } else { // 小節の途中ならその頭へ、頭の直後なら前の小節へ
     player.seek(bars.list.findLast(b => b.beats[0] < now - 0.4)?.beats[0] ?? 0);
   }
+}
+
+/* ---------- コード ----------
+   コードは拍ごとに並ぶ。表記と、小節への割り当ては chords.js。 */
+const chords = { songId: null, data: null, lines: [], shown: null, current: null, editing: null };
+
+async function loadChords(song) {
+  const data = await api(`/${song.id}/chords`);
+  if (chords.songId === song.id) { chords.data = data; rebuildChords(); }
+}
+
+/** 解析の状態を表示し、終わっていれば結果を読み込む。 */
+async function syncChords() {
+  const song = currentSong();
+  if (!song || !player.tracks.length) return;
+  if (chords.songId !== song.id) { chords.songId = song.id; chords.data = null; $('chord-dialog').close(); rebuildChords(); }
+  if (song.chords !== 'done' && chords.data) { chords.data = null; rebuildChords(); }
+  const ready = chords.lines.length > 0;
+  $('chords').hidden = song.beats !== 'done' || (!!chords.data && !ready);
+  $('chord-lines').hidden = $('chord-edit').hidden = !ready;
+  $('chords-retry').hidden = song.chords !== 'error';
+  setText('chords-note', ready ? '' : song.chords === 'error' ? 'コードを解析できませんでした。' : 'コードを解析しています…');
+  if (song.chords === 'done' && !chords.data) {
+    try { await loadChords(song); syncChords(); } catch { /* 次回の更新で再試行する */ }
+  }
+}
+
+/** 小節やコードが変わったときに、4小節ずつの行を作り直す。 */
+function rebuildChords() {
+  chords.lines = chords.data && bars.data ? chordLines(bars.list, bars.data.beats, chords.data.chords) : [];
+  chords.shown = chords.current = null;
+}
+
+/** 今の行と次の行を表示し、今のコードを目立たせる。 */
+function showChords() {
+  const { lines } = chords;
+  if (!lines.length) { if (chords.shown) { chords.shown = null; $('chord-lines').replaceChildren(); } return; }
+  const now = player.position + 0.005;
+  const at = Math.max(0, lines.findLastIndex(line => line.some(bar => bar && bar.start <= now)));
+  const key = `${at}:${player.key}`;
+  if (key !== chords.shown) {
+    chords.shown = key;
+    chords.current = null;
+    $('chord-lines').replaceChildren(...[lines[at], lines[at + 1]].flatMap(line => (line ?? Array(4).fill(null)).map(makeChordBar)));
+  }
+  const parts = [...$('chord-lines').querySelectorAll('button')];
+  const current = parts.findLast(b => +b.dataset.start <= now) ?? null;
+  if (current === chords.current) return;
+  chords.current = current;
+  for (const b of parts) b.setAttribute('aria-current', b === current);
+}
+
+function makeChordBar(bar) {
+  const cell = document.createElement('div');
+  cell.className = 'chord-bar';
+  if (!bar) return cell;
+  const number = document.createElement('small');
+  number.textContent = bar.number;
+  cell.append(number, ...bar.parts.map(part => {
+    const b = document.createElement('button');
+    b.textContent = b.title = chordName(part.chord, chords.data.key, player.key);
+    b.style.flexGrow = part.last - part.first + 1;
+    b.dataset.start = part.start;
+    b.classList.toggle('edited', chords.data.edited.some(i => i >= part.first && i <= part.last));
+    b.onclick = () => player.seek(part.start);
+    return b;
+  }));
+  return cell;
+}
+
+function openChordEdit() {
+  const now = player.position + 0.005, list = chords.lines.flat().filter(Boolean);
+  const bar = list.findLast(b => b.start <= now) ?? list[0];
+  const part = bar.parts.findLast(p => p.start <= now) ?? bar.parts[0];
+  const beat = Math.max(part.first, Math.min(part.last, bars.data.beats.findLastIndex(t => t <= now)));
+  const all = chords.data.chords, same = i => sameChord(all[i], part.chord);
+  let first = part.first, last = part.last;
+  while (first > 0 && same(first - 1)) first--;
+  while (last + 1 < all.length && same(last + 1)) last++;
+  chords.editing = {
+    songId: chords.songId, key: player.key,
+    ranges: { part: [part.first, part.last], all: [first, last], rest: [beat, bar.parts.at(-1).last], beat: [beat, beat] },
+  };
+  const name = chordName(part.chord, chords.data.key, player.key);
+  $('chord-where').textContent = `${bar.number}小節目の「${name}」${player.key ? '（表示中のキーで入力）' : ''}`;
+  $('chord-name').value = name;
+  $('chord-range').value = 'part';
+  $('chord-error').textContent = '';
+  $('chord-dialog').showModal();
+  $('chord-name').select();
+}
+
+async function saveChord(mode) {
+  const { songId, key, ranges } = chords.editing, [from, to] = ranges[$('chord-range').value];
+  const query = new URLSearchParams({ mode, from, to });
+  if (mode === 'set') {
+    const chord = parseChord($('chord-name').value, key);
+    if (chord === undefined) { $('chord-error').textContent = 'コード名を読み取れません。例: Am7、B♭maj7、C/E、N.C.'; return; }
+    if (chord) {
+      query.set('root', chord.root); query.set('suffix', chord.suffix);
+      if (chord.bass != null) query.set('bass', chord.bass);
+    } else query.set('mode', 'none');
+  }
+  try {
+    await api(`/${songId}/chords?${query}`, { method: 'POST' });
+    $('chord-dialog').close();
+    if (currentSong()?.id === songId) await loadChords(currentSong());
+  } catch (e) { $('chord-error').textContent = e.message; }
 }
 
 /* ---------- 歌詞 ---------- */
@@ -494,7 +603,7 @@ function render() {
 }
 
 async function refresh() {
-  try { songs = await api(''); render(); syncBars(); syncLyrics(); } catch { /* 次回の更新で復帰する */ }
+  try { songs = await api(''); render(); syncBars(); syncChords(); syncLyrics(); } catch { /* 次回の更新で復帰する */ }
 }
 async function act(id, action) {
   try { await post(id, action); } catch (e) { alert(e.message); }
@@ -551,6 +660,8 @@ async function load(song) {
   player.mix();
   bars.songId = null;
   syncBars();
+  chords.songId = null;
+  syncChords();
   lyrics.songId = null;
   syncLyrics();
   drawAll();
@@ -649,6 +760,7 @@ function frame() {
       setText('beat', player.count ? `カウント ${player.count}` : bar ? `${bar.beats.findLastIndex(t => t <= now + 0.005) + 1}拍目` : '');
     }
     setText('play', player.playing ? '一時停止' : '再生');
+    showChords();
     showLyrics();
   }
   requestAnimationFrame(frame);
@@ -670,6 +782,11 @@ $('analyze').onclick = () => act(selected, 'analyze');
 $('set-first').onclick = () => adjustBars(player.position, currentSong().bar_scale);
 $('scale').onchange = e => adjustBars(currentSong().first_beat, +e.target.value);
 $('reset-bars').onclick = () => adjustBars(null, 1);
+$('chords-retry').onclick = () => act(selected, 'analyze-chords');
+$('chord-edit').onclick = openChordEdit;
+$('chord-form').onsubmit = e => { e.preventDefault(); saveChord('set'); };
+$('chord-reset').onclick = () => saveChord('reset');
+$('chord-cancel').onclick = () => $('chord-dialog').close();
 $('transcribe').onclick = transcribe;
 $('lyrics-retry').onclick = transcribe;
 $('lyrics-redo').onclick = () => { $('lyrics-dialog').close(); transcribe(); };
@@ -685,6 +802,7 @@ $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
+  if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   if ($('lyrics-dialog').open && e.code !== 'Space') return; // 矢印キーなどは一覧のスクロールに使う
   const slider = e.target.type === 'range';
   if (e.code === 'Space') player.toggle();
@@ -697,7 +815,7 @@ addEventListener('keydown', e => {
   e.preventDefault();
 });
 // ボタンにフォーカスがあるとき、スペースのkeyupでclickも発火するのを防ぐ
-addEventListener('keyup', e => { if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON') e.preventDefault(); });
+addEventListener('keyup', e => { if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open) e.preventDefault(); });
 
 addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });

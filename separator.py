@@ -1,4 +1,4 @@
-"""楽曲ライブラリの管理と、Demucsによる分割・拍の解析・歌詞の書き起こしジョブの実行。"""
+"""楽曲ライブラリの管理と、Demucsによる分割・拍とコードの解析・歌詞の書き起こしジョブの実行。"""
 import json
 import os
 import queue
@@ -18,6 +18,7 @@ MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
 STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 PERCENT = re.compile(r"(\d+)%\|")
 LYRICS_PROGRESS = re.compile(r"^progress (\d+)$")
+CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
 
 
 class Library:
@@ -58,6 +59,20 @@ class Library:
             song = self.songs.get(song_id)
             return LIBRARY / song_id / "lyrics.json" if song and song["lyrics"] == "done" else None
 
+    def chords(self, song_id):
+        """拍ごとのコード。手で直した拍は、検出結果と置き換えて返す。"""
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song or song["chords"] != "done":
+                return None
+            data = json.loads((LIBRARY / song_id / "chords.json").read_text())
+            edits = self._chord_edits(song_id)
+        for i, chord in edits.items():
+            if i < len(data["chords"]):
+                data["chords"][i] = chord
+        data["edited"] = sorted(i for i in edits if i < len(data["chords"]))
+        return data
+
     # ---- 操作 ----
     def create(self, filename, model, stream, length):
         if model not in MODELS:
@@ -81,7 +96,7 @@ class Library:
         song = {"id": song_id, "title": Path(name).stem, "model": model,
                 "source": source.name, "created": time.time(), "stems": [],
                 "status": "queued", "progress": 0, "error": None,
-                "beats": None, "first_beat": None, "bar_scale": 1,
+                "beats": None, "first_beat": None, "bar_scale": 1, "chords": None,
                 "lyrics": None, "lyrics_progress": 0}
         with self.lock:
             self.songs[song_id] = song
@@ -108,6 +123,39 @@ class Library:
             song["beats"] = "queued"
             self._save(song)
         self.pending.put((song_id, "beats"))
+        return True
+
+    def analyze_chords(self, song_id):
+        """コードの解析を予約する。拍ごとに求めるので、拍の解析が済んでいる必要がある。"""
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song or song["beats"] != "done" or song["chords"] == "queued":
+                return False
+            song["chords"] = "queued"
+            self._save(song)
+        self.pending.put((song_id, "chords"))
+        return True
+
+    def edit_chords(self, song_id, first, last, chord=None, reset=False):
+        """first〜last番目の拍（両端を含む）のコードを手で直す。chordがNoneならコードなし、resetなら検出結果に戻す。"""
+        if chord is not None:
+            root, suffix, bass = chord["root"], chord["suffix"], chord["bass"]
+            if (root not in range(12) or not (bass is None or bass in range(12))
+                    or len(suffix) > 16 or not CHORD_SUFFIX.fullmatch(suffix)):
+                raise ValueError("コードの値が正しくありません")
+        with self.lock:
+            data = self.chords(song_id)
+            if data is None:
+                return False
+            if not 0 <= first <= last < len(data["chords"]):
+                raise ValueError("拍の範囲が正しくありません")
+            edits = self._chord_edits(song_id)
+            for i in range(first, last + 1):
+                if reset:
+                    edits.pop(i, None)
+                else:
+                    edits[i] = chord
+            self._write(LIBRARY / song_id / "chord_edits.json", edits)
         return True
 
     def transcribe(self, song_id):
@@ -162,7 +210,7 @@ class Library:
                 continue
             if song["status"] in ("queued", "processing"):
                 song.update(status="error", error="前回の終了時に分割が中断されました")
-            for key, value in (("beats", None), ("first_beat", None), ("bar_scale", 1),
+            for key, value in (("beats", None), ("first_beat", None), ("bar_scale", 1), ("chords", None),
                                ("lyrics", None), ("lyrics_progress", 0)):
                 song.setdefault(key, value)
             self.songs[song["id"]] = song
@@ -170,16 +218,27 @@ class Library:
             if song["status"] == "done" and song["beats"] in (None, "queued"):
                 song["beats"] = None
                 self.analyze(song["id"])
+            # コード機能の追加前に解析した曲や、解析が中断された曲
+            elif song["beats"] == "done" and song["chords"] in (None, "queued"):
+                song["chords"] = None
+                self.analyze_chords(song["id"])
             # 書き起こしが中断された曲は、続けて書き起こす
             if song["lyrics"] in ("queued", "processing"):
                 song["lyrics"] = None
                 self.transcribe(song["id"])
 
     def _save(self, song):
-        path = LIBRARY / song["id"] / "meta.json"
+        self._write(LIBRARY / song["id"] / "meta.json", song)
+
+    def _write(self, path, data):
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(song, ensure_ascii=False, indent=2))
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
         tmp.replace(path)
+
+    def _chord_edits(self, song_id):
+        """手で直したコード。{ 拍の番号: コード }"""
+        path = LIBRARY / song_id / "chord_edits.json"
+        return {int(i): chord for i, chord in json.loads(path.read_text()).items()} if path.exists() else {}
 
     def _worker(self):
         while True:
@@ -191,8 +250,13 @@ class Library:
                 self.running_id = song_id
                 if job == "separate":
                     song["status"] = "processing"
+            folder = LIBRARY / song_id
             if job == "beats":
-                self._run_analysis(song)
+                self._run_analysis(song, "beats", folder / "stems")
+                self.analyze_chords(song_id)
+                continue
+            if job == "chords":
+                self._run_analysis(song, "chords", folder / "stems", folder / "beats.json")
                 continue
             if job == "lyrics":
                 self._run_lyrics(song)
@@ -214,16 +278,16 @@ class Library:
             if not error:
                 self.analyze(song_id)
 
-    def _run_analysis(self, song):
-        folder = LIBRARY / song["id"]
-        output = folder / "beats.json"
+    def _run_analysis(self, song, kind, *inputs):
+        """{kind}.py を別プロセスで実行し、結果を {kind}.json に書き出させる。"""
+        output = LIBRARY / song["id"] / f"{kind}.json"
         ok = False
         try:
             with self.lock:
                 if song["id"] in self.songs:
                     self.process = subprocess.Popen(
-                        [sys.executable, str(Path(__file__).with_name("beats.py")),
-                         str(folder / "stems"), str(output)],
+                        [sys.executable, str(Path(__file__).with_name(f"{kind}.py")),
+                         *map(str, inputs), str(output)],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if self.process:
                 ok = self.process.wait() == 0 and output.exists()
@@ -232,7 +296,7 @@ class Library:
         with self.lock:
             self.process = self.running_id = None
             if song["id"] in self.songs:
-                song["beats"] = "done" if ok else "error"
+                song[kind] = "done" if ok else "error"
                 self._save(song)
 
     def _run_lyrics(self, song):
