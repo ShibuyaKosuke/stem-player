@@ -364,7 +364,7 @@ async function saveChord(mode) {
 }
 
 /* ---------- 歌詞 ---------- */
-const lyrics = { songId: null, data: null, shown: null };
+const lyrics = { songId: null, data: null, shown: null, hidden: false }; // hiddenは曲を切り替えても引き継ぐ
 
 /** 再生位置の行（歌い始めた最後の行）の番号。まだ1行目より前なら-1。 */
 const lyricIndex = t => lyrics.data ? lyrics.data.lines.findLastIndex(l => l.start <= t + 0.1) : -1;
@@ -377,7 +377,9 @@ async function syncLyrics() {
   if (song.lyrics !== 'done') lyrics.data = null;
   const state = song.lyrics;
   $('transcribe').hidden = state != null || !song.stems.includes('vocals');
-  $('lyrics').hidden = state == null;
+  $('lyrics').hidden = state == null || lyrics.hidden;
+  $('lyrics-toggle').hidden = state == null;
+  setText('lyrics-toggle', lyrics.hidden ? '歌詞を表示' : '歌詞を隠す');
   $('lyrics-all').hidden = !lyrics.data;
   $('lyrics-retry').hidden = state !== 'error';
   setText('lyrics-note', {
@@ -426,6 +428,7 @@ function openLyrics() {
 }
 
 async function transcribe() {
+  lyrics.hidden = false; // 進み具合が見えるようにする
   try { await post(selected, 'transcribe'); } catch (e) { alert(e.message); }
   await refresh();
 }
@@ -788,6 +791,7 @@ $('chord-form').onsubmit = e => { e.preventDefault(); saveChord('set'); };
 $('chord-reset').onclick = () => saveChord('reset');
 $('chord-cancel').onclick = () => $('chord-dialog').close();
 $('transcribe').onclick = transcribe;
+$('lyrics-toggle').onclick = () => { lyrics.hidden = !lyrics.hidden; syncLyrics(); };
 $('lyrics-retry').onclick = transcribe;
 $('lyrics-redo').onclick = () => { $('lyrics-dialog').close(); transcribe(); };
 $('lyrics-all').onclick = openLyrics;
