@@ -36,9 +36,9 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 ## 構成
 
 - `app.py` ローカルサーバーとウィンドウ（pywebview）
-- `separator.py` ライブラリ管理とDemucsの実行
-- `beats.py` 拍と小節頭の検出
+- `separator.py` ライブラリ管理と、分割・解析・書き起こしジョブの実行
 - `lyrics.py` 歌詞の書き起こし（faster-whisper）
+- `beats.py` 拍と小節頭の検出
 - `web/engine.js` 同期再生・リピート・速度変更（AudioWorklet）
 - `web/app.js` ほか 画面
 
