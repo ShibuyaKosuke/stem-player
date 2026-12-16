@@ -142,6 +142,14 @@ class Handler(BaseHTTPRequestHandler):
         return library.edit_chords(song_id, int(query["from"][0]), int(query["to"][0]), chord, mode == "reset")
 
 
+def set_dock_icon():
+    """実行中のプロセスはPythonなので、Dockのアイコンは自分で設定する。"""
+    from AppKit import NSApplication, NSImage
+    image = NSImage.alloc().initWithContentsOfFile_(str(Path(__file__).parent / "icon" / "icon.icns"))
+    if image:
+        NSApplication.sharedApplication().setApplicationIconImage_(image)
+
+
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
@@ -155,6 +163,7 @@ def main():
             Thread(target=server.serve_forever, daemon=True).start()
             webview.create_window("Stem Player", url, width=1180, height=760, min_size=(820, 520),
                                   background_color="#16191d")
+            set_dock_icon()
             webview.start()
     except KeyboardInterrupt:
         pass
