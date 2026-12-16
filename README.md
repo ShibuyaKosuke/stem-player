@@ -53,6 +53,7 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 - `web/engine.js` 同期再生・リピート・速度とキーの変更・パン・カウントイン（AudioWorklet）
 - `web/chords.js` コード名の表記・移調と、小節への割り当て
 - `web/app.js` ほか 画面
+- `icon/` アプリのアイコン。`icon.svg` が元の絵で、アプリは `icon.icns` を使う
 
 ## テスト
 
