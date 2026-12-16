@@ -33,8 +33,9 @@ const engineReady = ctx.audioWorklet.addModule('engine.js').then(() => {
   return node;
 });
 
+const MAX_KEY = 6; // 半音。これ以上ずらすと音質の劣化が目立つ
 const player = {
-  node: null, ticket: 0, tracks: [], duration: 0, position: 0, playing: false, rate: 1,
+  node: null, ticket: 0, tracks: [], duration: 0, position: 0, playing: false, rate: 1, key: 0,
   loop: null, // { start, end, on } 秒
   send(type, data = {}, transfer = []) {
     this.node?.postMessage({ type, ticket: ++this.ticket, ...data }, transfer);
@@ -54,6 +55,10 @@ const player = {
     this.send('seek', { at: this.position });
   },
   setRate(rate) { this.rate = rate; this.send('rate', { rate }); },
+  setKey(key) {
+    this.key = Math.max(-MAX_KEY, Math.min(MAX_KEY, key));
+    this.send('pitch', { semitones: this.key });
+  },
   setLoop(loop) {
     this.loop = loop;
     this.send('loop', { loop: loop?.on ? { start: loop.start, end: loop.end } : null });
@@ -155,6 +160,14 @@ function showTempo() {
   setText('speed-value', `${Math.round(player.rate * 100)}%`);
   $('speed').value = Math.round(player.rate * 100);
 }
+
+function showKey() {
+  const { key } = player;
+  setText('key-value', key > 0 ? `+${key}` : key < 0 ? `−${-key}` : '0');
+  $('key-down').disabled = key <= -MAX_KEY;
+  $('key-up').disabled = key >= MAX_KEY;
+}
+function changeKey(key) { player.setKey(key); showKey(); }
 
 function showBars() {
   const song = currentSong(), ready = bars.list.length > 0;
@@ -414,6 +427,8 @@ async function load(song) {
   player.tracks = song.stems.map((stem, i) => makeTrack(stem, findPeaks(stems[i].l)));
   player.send('load', { stems, onsets: findOnsets(stems, length), length }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
   player.setRate(player.rate);
+  player.setKey(player.key);
+  showKey();
   $('lanes').replaceChildren($('playhead'), $('region'), makeRuler(), ...player.tracks.map(t => t.lane));
   $('mixer').hidden = false;
   player.mix();
@@ -504,6 +519,9 @@ $('loop').onclick = toggleLoop;
 for (const id of ['loop-from', 'loop-to']) $(id).onchange = () => typeLoop(id);
 $('speed').oninput = e => { player.setRate(+e.target.value / 100); showTempo(); };
 $('speed-value').onclick = () => { player.setRate(1); showTempo(); };
+$('key-down').onclick = () => changeKey(player.key - 1);
+$('key-up').onclick = () => changeKey(player.key + 1);
+$('key-value').onclick = () => changeKey(0);
 $('analyze').onclick = () => act(selected, 'analyze');
 $('set-first').onclick = () => adjustBars(player.position, currentSong().bar_scale);
 $('scale').onchange = e => adjustBars(currentSong().first_beat, +e.target.value);

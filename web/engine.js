@@ -3,7 +3,10 @@
 
    速度変更は時間領域で行う。音は常に元の速さで読み（＝音程は変わらない）、本来の位置
    (ideal) との差がたまったら、波形の形が似た場所へクロスフェードで飛んで差を埋める。
-   打音を二重に鳴らしたり飛ばしたりしないよう、アタックを含む範囲では飛ばない。 */
+   打音を二重に鳴らしたり飛ばしたりしないよう、アタックを含む範囲では飛ばない。
+
+   キー変更も同じ仕組みで行う。音を読む速さ (step) を変えて音程を上げ下げし、
+   それで生じた本来の位置との差を、速度変更と同じつなぎで埋める。 */
 const RATE = 44100;
 const JUMP_FADE = 256;    // シークとリピートのつなぎ（約6ms）
 const SPLICE_FADE = 768;  // 速度変更のつなぎ（約17ms）
@@ -15,9 +18,16 @@ const MATCH = 1024;       // 波形の似かたを比べる長さ
 const GATE = 256;         // 再生・停止時のフェード
 const ONSET_FRAME = 256;
 
+/** 位置xの値。キー変更中は位置が整数にならないので、前後の値から直線で補う。 */
+function read(samples, x) {
+  const i = Math.floor(x), f = x - i, a = samples[i] || 0; // 範囲外はundefinedなので0になる
+  return f ? a + ((samples[i + 1] || 0) - a) * f : a;
+}
+
 class StemEngine {
   constructor() {
     this.rate = 1;
+    this.step = 1; // 音を読む速さ。半音上げるごとに2^(1/12)倍
     this.loop = null;
     this.load([], new Uint8Array(0), 0);
   }
@@ -55,6 +65,8 @@ class StemEngine {
 
   setRate(rate) { this.rate = rate; }
 
+  setPitch(semitones) { this.step = 2 ** (semitones / 12); }
+
   startFade(to, length) {
     this.fade = { from: this.pos, length, done: 0 };
     this.pos = to;
@@ -68,6 +80,7 @@ class StemEngine {
   }
 
   mono(start, length) {
+    start = Math.round(start);
     const out = new Float32Array(length);
     const a = Math.max(0, -start), b = Math.min(length, this.length - start);
     for (const { l, r, target } of this.stems) {
@@ -80,7 +93,7 @@ class StemEngine {
   /** 必要なら、本来の位置に近く波形の似た場所へ飛ぶ。 */
   splice() {
     const drift = this.ideal - this.pos, size = Math.abs(drift);
-    if (this.rate === 1) { // 等速に戻ったら、ずれを解消して元の音をそのまま鳴らす
+    if (this.rate === 1 && this.step === 1) { // 等速・元のキーに戻ったら、ずれを解消して元の音をそのまま鳴らす
       if (size >= 1) this.startFade(Math.round(this.ideal), SPLICE_FADE);
       else this.ideal = this.pos;
       return;
@@ -133,14 +146,14 @@ class StemEngine {
         const left = (this.loop.end - JUMP_FADE * this.rate - this.ideal) / this.rate;
         if (left < 0.5) {
           const late = Math.max(0, Math.round(-left));
-          this.startFade(Math.round(this.loop.start) - JUMP_FADE + late, JUMP_FADE);
+          this.startFade(this.loop.start + (late - JUMP_FADE) * this.step, JUMP_FADE);
           this.ideal = this.loop.start + (late - JUMP_FADE) * this.rate;
         } else count = Math.min(count, Math.max(1, Math.round(left)));
       }
-      if (!this.fade && (this.rate !== 1 || this.ideal !== this.pos)) this.splice();
+      if (!this.fade && (this.rate !== 1 || this.step !== 1 || this.ideal !== this.pos)) this.splice();
       if (this.fade) count = Math.min(count, this.fade.length - this.fade.done);
       this.mix(left, right, at, count);
-      this.pos += count;
+      this.pos += count * this.step;
       this.ideal += count * this.rate;
       at += count;
       if (this.ideal >= this.length) {
@@ -151,7 +164,7 @@ class StemEngine {
   }
 
   mix(left, right, at, count) {
-    const { fade, pos } = this;
+    const { fade, pos, step } = this;
     const smoothing = 1 - Math.exp(-count / 441);
     for (const stem of this.stems) {
       const g0 = stem.gain;
@@ -161,19 +174,19 @@ class StemEngine {
       if (g0 === 0 && g1 === 0) continue;
       const { l, r } = stem, slope = (g1 - g0) / count / 32768, base = g0 / 32768;
       for (let i = 0; i < count; i++) {
-        const gain = base + slope * i, p = pos + i;
-        let a = l[p] || 0, b = r[p] || 0; // 範囲外はundefinedなので0になる
+        const gain = base + slope * i, p = pos + i * step;
+        let a = read(l, p), b = read(r, p);
         if (fade) {
-          const w = 0.5 - 0.5 * Math.cos(Math.PI * (fade.done + i + 0.5) / fade.length), q = fade.from + i;
-          a = a * w + (l[q] || 0) * (1 - w);
-          b = b * w + (r[q] || 0) * (1 - w);
+          const w = 0.5 - 0.5 * Math.cos(Math.PI * (fade.done + i + 0.5) / fade.length), q = fade.from + i * step;
+          a = a * w + read(l, q) * (1 - w);
+          b = b * w + read(r, q) * (1 - w);
         }
         left[at + i] += a * gain;
         right[at + i] += b * gain;
       }
     }
     if (fade) {
-      fade.from += count;
+      fade.from += count * step;
       fade.done += count;
       if (fade.done >= fade.length) this.fade = null;
     }
@@ -204,6 +217,7 @@ if (typeof registerProcessor === 'function') {
         else if (data.type === 'pause') e.playing = false;
         else if (data.type === 'seek') e.seek(data.at * RATE);
         else if (data.type === 'rate') e.setRate(data.rate);
+        else if (data.type === 'pitch') e.setPitch(data.semitones);
         else if (data.type === 'loop') e.setLoop(data.loop && { start: data.loop.start * RATE, end: data.loop.end * RATE });
       };
     }
