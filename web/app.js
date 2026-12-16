@@ -210,6 +210,73 @@ function moveBar(direction) {
   }
 }
 
+/* ---------- 歌詞 ---------- */
+const lyrics = { songId: null, data: null, shown: null };
+
+/** 再生位置の行（歌い始めた最後の行）の番号。まだ1行目より前なら-1。 */
+const lyricIndex = t => lyrics.data ? lyrics.data.lines.findLastIndex(l => l.start <= t + 0.1) : -1;
+
+/** 書き起こしの状態を表示し、終わっていれば結果を読み込む。 */
+async function syncLyrics() {
+  const song = currentSong();
+  if (!song || !player.tracks.length) return;
+  if (lyrics.songId !== song.id) { lyrics.songId = song.id; lyrics.data = null; lyrics.shown = null; $('lyrics-dialog').close(); }
+  if (song.lyrics !== 'done') lyrics.data = null;
+  const state = song.lyrics;
+  $('transcribe').hidden = state != null || !song.stems.includes('vocals');
+  $('lyrics').hidden = state == null;
+  $('lyrics-all').hidden = !lyrics.data;
+  $('lyrics-retry').hidden = state !== 'error';
+  setText('lyrics-note', {
+    queued: '歌詞の書き起こしを待っています…',
+    processing: song.lyrics_progress ? `歌詞を書き起こしています… ${song.lyrics_progress}%`
+      : '歌詞を書き起こす準備をしています。初回はモデル（約1.6GB）をダウンロードするため時間がかかります。',
+    error: `歌詞を書き起こせませんでした${song.lyrics_error ? `（${song.lyrics_error}）` : ''}`,
+    done: lyrics.data && !lyrics.data.lines.length ? '歌詞を聞き取れませんでした。' : '',
+  }[state] ?? '');
+  if (state === 'done' && !lyrics.data) {
+    try {
+      const data = await api(`/${song.id}/lyrics`);
+      if (lyrics.songId === song.id && !lyrics.data) { lyrics.data = data; lyrics.shown = null; syncLyrics(); }
+    } catch { /* 次回の更新で再試行する */ }
+  }
+}
+
+function showLyrics() {
+  if (!lyrics.data) { setText('lyric-now', ''); setText('lyric-next', ''); return; }
+  const { lines } = lyrics.data, i = lyricIndex(player.position);
+  const key = `${i}:${player.position > lines[i]?.end + 1}`;
+  if (key === lyrics.shown) return;
+  lyrics.shown = key;
+  const now = lines[i], next = lines[i + 1];
+  setText('lyric-now', now?.text ?? '');
+  setText('lyric-next', next?.text ?? '');
+  $('lyric-now').classList.toggle('past', !!now && player.position > now.end + 1); // 間奏中は薄くする
+  $('lyrics-list').querySelectorAll('button').forEach((b, k) => b.setAttribute('aria-current', k === i));
+}
+
+function openLyrics() {
+  $('lyrics-list').replaceChildren(...lyrics.data.lines.map(line => {
+    const li = document.createElement('li'), button = document.createElement('button');
+    const time = document.createElement('small'), text = document.createElement('span');
+    time.textContent = clock(line.start);
+    text.textContent = line.text;
+    button.append(time, text);
+    button.onclick = () => player.seek(line.start);
+    li.append(button);
+    return li;
+  }));
+  lyrics.shown = null;
+  $('lyrics-dialog').showModal();
+  showLyrics();
+  $('lyrics-list').querySelector('[aria-current=true]')?.scrollIntoView({ block: 'center' });
+}
+
+async function transcribe() {
+  try { await post(selected, 'transcribe'); } catch (e) { alert(e.message); }
+  await refresh();
+}
+
 /* ---------- 区間リピート ---------- */
 const barEnd = i => bars.list[i + 1]?.beats[0] ?? player.duration;
 const clampIndex = i => Math.max(0, Math.min(bars.list.length - 1, i));
@@ -377,7 +444,7 @@ function render() {
 }
 
 async function refresh() {
-  try { songs = await api(''); render(); syncBars(); } catch { /* 次回の更新で復帰する */ }
+  try { songs = await api(''); render(); syncBars(); syncLyrics(); } catch { /* 次回の更新で復帰する */ }
 }
 async function act(id, action) {
   try { await post(id, action); } catch (e) { alert(e.message); }
@@ -434,6 +501,8 @@ async function load(song) {
   player.mix();
   bars.songId = null;
   syncBars();
+  lyrics.songId = null;
+  syncLyrics();
   drawAll();
 }
 
@@ -507,6 +576,7 @@ function frame() {
       setText('beat', bar ? `${bar.beats.findLastIndex(t => t <= now + 0.005) + 1}拍目` : '');
     }
     setText('play', player.playing ? '一時停止' : '再生');
+    showLyrics();
   }
   requestAnimationFrame(frame);
 }
@@ -526,10 +596,22 @@ $('analyze').onclick = () => act(selected, 'analyze');
 $('set-first').onclick = () => adjustBars(player.position, currentSong().bar_scale);
 $('scale').onchange = e => adjustBars(currentSong().first_beat, +e.target.value);
 $('reset-bars').onclick = () => adjustBars(null, 1);
+$('transcribe').onclick = transcribe;
+$('lyrics-retry').onclick = transcribe;
+$('lyrics-redo').onclick = () => { $('lyrics-dialog').close(); transcribe(); };
+$('lyrics-all').onclick = openLyrics;
+$('lyrics-close').onclick = () => $('lyrics-dialog').close();
+for (const id of ['lyric-now', 'lyric-next']) {
+  $(id).onclick = () => {
+    const line = lyrics.data?.lines[lyricIndex(player.position) + (id === 'lyric-next')];
+    if (line) player.seek(line.start);
+  };
+}
 $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
+  if ($('lyrics-dialog').open && e.code !== 'Space') return; // 矢印キーなどは一覧のスクロールに使う
   const slider = e.target.type === 'range';
   if (e.code === 'Space') player.toggle();
   else if (e.key === 'ArrowLeft' && !slider) e.shiftKey ? player.seek(player.position - 5) : moveBar(-1);

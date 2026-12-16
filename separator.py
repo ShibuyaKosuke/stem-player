@@ -1,4 +1,4 @@
-"""楽曲ライブラリの管理と、Demucsによる分割ジョブの実行。"""
+"""楽曲ライブラリの管理と、Demucsによる分割・拍の解析・歌詞の書き起こしジョブの実行。"""
 import json
 import os
 import queue
@@ -17,6 +17,7 @@ LIBRARY = Path(os.environ.get("STEM_PLAYER_LIBRARY", Path.home() / "Music" / "St
 MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
 STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 PERCENT = re.compile(r"(\d+)%\|")
+LYRICS_PROGRESS = re.compile(r"^progress (\d+)$")
 
 
 class Library:
@@ -52,6 +53,11 @@ class Library:
             song = self.songs.get(song_id)
             return LIBRARY / song_id / "beats.json" if song and song["beats"] == "done" else None
 
+    def lyrics_path(self, song_id):
+        with self.lock:
+            song = self.songs.get(song_id)
+            return LIBRARY / song_id / "lyrics.json" if song and song["lyrics"] == "done" else None
+
     # ---- 操作 ----
     def create(self, filename, model, stream, length):
         if model not in MODELS:
@@ -75,11 +81,12 @@ class Library:
         song = {"id": song_id, "title": Path(name).stem, "model": model,
                 "source": source.name, "created": time.time(), "stems": [],
                 "status": "queued", "progress": 0, "error": None,
-                "beats": None, "first_beat": None, "bar_scale": 1}
+                "beats": None, "first_beat": None, "bar_scale": 1,
+                "lyrics": None, "lyrics_progress": 0}
         with self.lock:
             self.songs[song_id] = song
             self._save(song)
-        self.pending.put(song_id)
+        self.pending.put((song_id, "separate"))
         return dict(song)
 
     def retry(self, song_id):
@@ -89,7 +96,7 @@ class Library:
                 return False
             song.update(status="queued", progress=0, error=None)
             self._save(song)
-        self.pending.put(song_id)
+        self.pending.put((song_id, "separate"))
         return True
 
     def analyze(self, song_id):
@@ -100,7 +107,19 @@ class Library:
                 return False
             song["beats"] = "queued"
             self._save(song)
-        self.pending.put(song_id)
+        self.pending.put((song_id, "beats"))
+        return True
+
+    def transcribe(self, song_id):
+        """ボーカルのステムから歌詞を書き起こす予約をする。"""
+        with self.lock:
+            song = self.songs.get(song_id)
+            if (not song or song["status"] != "done" or "vocals" not in song["stems"]
+                    or song["lyrics"] in ("queued", "processing")):
+                return False
+            song.update(lyrics="queued", lyrics_progress=0)
+            self._save(song)
+        self.pending.put((song_id, "lyrics"))
         return True
 
     def adjust(self, song_id, first_beat, bar_scale):
@@ -143,13 +162,18 @@ class Library:
                 continue
             if song["status"] in ("queued", "processing"):
                 song.update(status="error", error="前回の終了時に分割が中断されました")
-            for key, value in (("beats", None), ("first_beat", None), ("bar_scale", 1)):
+            for key, value in (("beats", None), ("first_beat", None), ("bar_scale", 1),
+                               ("lyrics", None), ("lyrics_progress", 0)):
                 song.setdefault(key, value)
             self.songs[song["id"]] = song
             # 小節機能の追加前に分割した曲や、解析が中断された曲
             if song["status"] == "done" and song["beats"] in (None, "queued"):
                 song["beats"] = None
                 self.analyze(song["id"])
+            # 書き起こしが中断された曲は、続けて書き起こす
+            if song["lyrics"] in ("queued", "processing"):
+                song["lyrics"] = None
+                self.transcribe(song["id"])
 
     def _save(self, song):
         path = LIBRARY / song["id"] / "meta.json"
@@ -159,17 +183,19 @@ class Library:
 
     def _worker(self):
         while True:
-            song_id = self.pending.get()
+            song_id, job = self.pending.get()
             with self.lock:
                 song = self.songs.get(song_id)
                 if not song:
                     continue
                 self.running_id = song_id
-                analyzing = song["status"] == "done"
-                if not analyzing:
+                if job == "separate":
                     song["status"] = "processing"
-            if analyzing:
+            if job == "beats":
                 self._run_analysis(song)
+                continue
+            if job == "lyrics":
+                self._run_lyrics(song)
                 continue
             error, stems = None, []
             try:
@@ -207,6 +233,37 @@ class Library:
             self.process = self.running_id = None
             if song["id"] in self.songs:
                 song["beats"] = "done" if ok else "error"
+                self._save(song)
+
+    def _run_lyrics(self, song):
+        folder = LIBRARY / song["id"]
+        output = folder / "lyrics.json"
+        output.unlink(missing_ok=True)
+        log, code = [], None
+        try:
+            with self.lock:
+                if song["id"] in self.songs:
+                    song["lyrics"] = "processing"
+                    self.process = subprocess.Popen(
+                        [sys.executable, str(Path(__file__).with_name("lyrics.py")),
+                         str(folder / "stems" / "vocals.flac"), str(output)],
+                        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            if self.process:
+                for text in self.process.stdout:
+                    if match := LYRICS_PROGRESS.match(text.strip()):
+                        song["lyrics_progress"] = int(match[1])
+                    elif text.strip():
+                        log = (log + [text.strip()])[-20:]
+                code = self.process.wait()
+        except OSError as e:
+            log.append(str(e))
+        with self.lock:
+            self.process = self.running_id = None
+            if song["id"] in self.songs:
+                ok = code == 0 and output.exists()
+                song.update(lyrics="done" if ok else "error", lyrics_progress=100 if ok else 0,
+                            lyrics_error=None if ok else (log[-1] if log else f"終了コード {code}"))
                 self._save(song)
 
     def _separate(self, song):
