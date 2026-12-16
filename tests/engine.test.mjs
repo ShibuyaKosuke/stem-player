@@ -137,3 +137,46 @@ test('読み込んだパートは、音量1・パン中央から始まる', () =
   engine.load(engine.stems, new Uint8Array(1), LENGTH);
   assert.deepEqual(engine.stems.map(s => [s.pan, s.panTarget, s.target]), [[0, 0, 1], [0, 0, 1]]);
 });
+
+/** 1サンプルごとの音の有無から、音が鳴り始めた位置（秒）を並べる。 */
+function attacks(samples) {
+  const out = [];
+  let silent = RATE;
+  samples.forEach((v, i) => {
+    if (Math.abs(v) > 0.01) { if (silent > RATE * 0.05) out.push(i / RATE); silent = 0; } else silent++;
+  });
+  return out;
+}
+const clicksBefore = (start, gap) => [4, 3, 2, 1].map((n, i) => ({ at: (start - n * gap) * RATE, number: i + 1 }));
+
+for (const rate of [1, 0.5]) {
+  test(`速度${rate}倍のカウントインは、拍の間隔で4回鳴ってから指定の位置で曲に入る`, () => {
+    const engine = makeEngine();
+    engine.setRate(rate);
+    engine.play(RATE, clicksBefore(1, 0.5));
+    const out = play(engine, 2 / rate + 0.5);
+    const times = attacks(out);
+    assert.equal(times.length, 5);
+    times.forEach((t, i) => assert.ok(Math.abs(t - i * 0.5 / rate) < 0.005, `${i + 1}番目の音 ${t}秒`));
+    assert.ok(Math.abs(engine.ideal / RATE - (1 + 0.5 * rate)) < 0.01, `位置 ${engine.ideal / RATE}秒`);
+    assert.equal(engine.counting, 0);
+  });
+}
+
+test('カウント中は位置が進まず、一時停止すると曲は鳴らない', () => {
+  const engine = makeEngine();
+  engine.play(0, clicksBefore(0, 0.5));
+  play(engine, 0.7);
+  assert.equal(engine.counting, 2);
+  assert.equal(engine.ideal, 0);
+  engine.pause();
+  play(engine, 0.1);
+  assert.ok(play(engine, 2).every(v => v === 0));
+  assert.equal(engine.ideal, 0);
+});
+
+test('カウントインなしの再生は、すぐに曲が始まる', () => {
+  const engine = makeEngine();
+  engine.play(RATE);
+  assert.ok(attacks(play(engine, 0.5))[0] < 0.005);
+});

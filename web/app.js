@@ -27,6 +27,7 @@ const engineReady = ctx.audioWorklet.addModule('engine.js').then(() => {
   node.port.onmessage = ({ data }) => {
     if (data.ticket !== player.ticket || !player.playing) return; // 操作前の古い報告
     player.position = data.at;
+    player.count = data.count;
     if (data.ended) player.playing = false;
   };
   node.connect(master);
@@ -37,22 +38,30 @@ const MAX_KEY = 6; // 半音。これ以上ずらすと音質の劣化が目立�
 const player = {
   node: null, ticket: 0, tracks: [], duration: 0, position: 0, playing: false, rate: 1, key: 0,
   loop: null, // { start, end, on } 秒
+  countIn: false, count: 0, // カウントインを使うか / 今カウント中の拍（0: カウント中でない）
   send(type, data = {}, transfer = []) {
     this.node?.postMessage({ type, ticket: ++this.ticket, ...data }, transfer);
   },
   async toggle() {
     if (!this.tracks.length) return;
-    if (this.playing) { this.playing = false; this.send('pause'); return; }
+    if (this.playing) { this.playing = false; this.count = 0; this.send('pause'); return; }
     const tracks = this.tracks;
     await ctx.resume();
     if (this.playing || tracks !== this.tracks) return;
     if (this.position >= this.duration - 0.05) this.position = this.loop?.on ? this.loop.start : 0;
     this.playing = true;
-    this.send('play', { at: this.position });
+    this.start();
+  },
+  start() {
+    const plan = this.countIn ? planCountIn(this.position) : null;
+    if (plan) this.position = plan.start;
+    this.count = plan ? 1 : 0;
+    this.send('play', { at: this.position, clicks: plan?.clicks });
   },
   seek(seconds) {
     this.position = Math.max(0, Math.min(this.duration, seconds));
-    this.send('seek', { at: this.position });
+    if (this.playing && this.count) this.start(); // カウント中に移動したら、移動先に合わせて数え直す
+    else this.send('seek', { at: this.position });
   },
   setRate(rate) { this.rate = rate; this.send('rate', { rate }); },
   setKey(key) {
@@ -67,6 +76,7 @@ const player = {
   unload() {
     if (!this.tracks.length) return;
     this.playing = false;
+    this.count = 0;
     this.send('load', { stems: [], onsets: new Uint8Array(0), length: 0 }); // メモリを解放する
     this.tracks = []; this.position = this.duration = 0; this.loop = null;
   },
@@ -141,6 +151,39 @@ function buildBars({ beats, downbeats }, first, scale) {
 const currentSong = () => songs.find(s => s.id === selected);
 const barAt = t => bars.list.findLast(b => b.beats[0] <= t + 0.005);
 
+/** 位置t以降で、最初に音が鳴る位置。 */
+function firstSound(t) {
+  const channels = player.tracks.flatMap(({ peaks }) => [peaks.l, peaks.r]), perFrame = 256 / ctx.sampleRate;
+  for (let i = Math.floor(t / perFrame); i * perFrame < player.duration; i++) {
+    if (channels.some(c => c[i] > 0.03)) return Math.max(t, i * perFrame);
+  }
+  return t;
+}
+
+/** 位置tから再生するときの、先に鳴らすクリックと曲の開始位置を決める。
+   数えるのは曲の入りだけ。1小節目の頭より後ろから再生するときや、拍がわからないときはnull。
+   クリックが曲に重ならないよう、曲は必ず拍の頭から、最後のクリックの1拍あとに始める（拍の途中なら、その拍の頭へ戻す）。
+   数えるのは4つ。 */
+function planCountIn(t) {
+  const EARLY = 0.06; // 検出された拍より、実際の音が少し早く鳴り始めることがある
+  const beats = bars.list.flatMap(b => b.beats);
+  if (beats.length < 2 || t > bars.list.find(b => b.number >= 1).beats[0] + EARLY) return null;
+  // 曲の冒頭の無音は飛ばして考える
+  const from = (t < beats[0] ? Math.min(firstSound(t), beats[0]) : t) + EARLY;
+  const k = Math.max(0, beats.findLastIndex(b => b <= from));
+  // 検出時刻は20ms刻みなので、近くの8拍を平均してテンポを出す
+  const a = Math.max(0, Math.min(k, beats.length - 9)), z = Math.min(beats.length - 1, a + 8);
+  const gap = (beats[z] - beats[a]) / (z - a);
+  // 最初の拍より前や、拍が検出されていない部分では、同じテンポの拍が続いているとみなす
+  const near = k + 1 < beats.length && beats[k + 1] - beats[k] < gap * 1.5;
+  const extra = beats[k] <= from && near ? 0 : Math.floor((from - beats[k]) / gap);
+  const entry = beats[k] + extra * gap;
+  return {
+    start: entry > t ? Math.max(t, entry - EARLY) : Math.max(0, entry),
+    clicks: [1, 2, 3, 4].map(number => ({ at: entry - (5 - number) * gap, number })),
+  };
+}
+
 function rebuildBars() {
   const song = currentSong();
   Object.assign(bars, bars.data && song ? buildBars(bars.data, song.first_beat, song.bar_scale) : { list: [], bpm: 0 });
@@ -173,6 +216,7 @@ function showBars() {
   const song = currentSong(), ready = bars.list.length > 0;
   $('bars-ready').hidden = !ready;
   $('analyze').hidden = song?.beats !== 'error';
+  $('count-in').disabled = !ready;
   setText('bars-note', ready ? '' : song?.beats === 'error' ? '小節を解析できませんでした。'
     : bars.data ? '拍を検出できない曲のため、小節は表示できません。' : '小節を解析しています…');
 }
@@ -293,6 +337,12 @@ function setLoopBars(a, b) {
 }
 
 function changeLoop(loop) { player.setLoop(loop); showLoop(); }
+
+function toggleCountIn() {
+  if ($('count-in').disabled) return;
+  player.countIn = !player.countIn;
+  $('count-in').setAttribute('aria-pressed', player.countIn);
+}
 
 function toggleLoop() {
   const { loop } = player;
@@ -566,24 +616,22 @@ function drawAll() {
     const canvas = lane.querySelector('canvas'), scale = devicePixelRatio;
     const w = canvas.width = Math.round(canvas.clientWidth * scale), h = canvas.height = Math.round(canvas.clientHeight * scale);
     const g = canvas.getContext('2d'), step = player.duration * ctx.sampleRate / 256 / w;
-    // 上半分に左チャンネル、下半分に右チャンネルを描く
-    const half = h / 2;
-    for (const [channel, top] of [[peaks.l, 0], [peaks.r, half]]) {
+    // 中央線を共有し、左チャンネルは上向き、右チャンネルは下向きに描いて1つの波形に見せる
+    const half = Math.round(h / 2);
+    for (const [channel, up] of [[peaks.l, true], [peaks.r, false]]) {
       g.fillStyle = color;
       for (let x = 0; x < w; x++) {
         let peak = 0;
         const end = Math.min(channel.length, (x + 1) * step);
         for (let i = Math.floor(x * step); i < end; i++) peak = Math.max(peak, channel[i]);
-        const bar = Math.max(scale, peak * half * 0.88);
-        g.fillRect(x, top + (half - bar) / 2, 1, bar);
+        const bar = Math.max(scale / 2, peak * half * 0.94);
+        g.fillRect(x, up ? half - bar : half, 1, bar);
       }
     }
-    g.fillStyle = '#ffffff1a';
-    g.fillRect(0, Math.round(half), w, scale);
     g.font = `${10 * scale}px -apple-system, sans-serif`;
     g.fillStyle = '#c3cad1b0';
     g.fillText('L', 4 * scale, 12 * scale);
-    g.fillText('R', 4 * scale, half + 12 * scale);
+    g.fillText('R', 4 * scale, h - 5 * scale);
     g.fillStyle = '#ffffff2e';
     for (const bar of markedBars(canvas.clientWidth)) g.fillRect(Math.round(bar.beats[0] / player.duration * w), 0, scale, h);
   }
@@ -598,7 +646,7 @@ function frame() {
     if (bars.list.length) {
       const now = player.position, bar = barAt(now);
       setText('bar', bar ? String(bar.number) : '–');
-      setText('beat', bar ? `${bar.beats.findLastIndex(t => t <= now + 0.005) + 1}拍目` : '');
+      setText('beat', player.count ? `カウント ${player.count}` : bar ? `${bar.beats.findLastIndex(t => t <= now + 0.005) + 1}拍目` : '');
     }
     setText('play', player.playing ? '一時停止' : '再生');
     showLyrics();
@@ -610,6 +658,7 @@ function frame() {
 $('play').onclick = () => player.toggle();
 $('rewind').onclick = () => player.seek(0);
 $('master').oninput = e => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.01);
+$('count-in').onclick = toggleCountIn;
 $('loop').onclick = toggleLoop;
 for (const id of ['loop-from', 'loop-to']) $(id).onchange = () => typeLoop(id);
 $('speed').oninput = e => { player.setRate(+e.target.value / 100); showTempo(); };
@@ -642,6 +691,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowLeft' && !slider) e.shiftKey ? player.seek(player.position - 5) : moveBar(-1);
   else if (e.key === 'ArrowRight' && !slider) e.shiftKey ? player.seek(player.position + 5) : moveBar(1);
   else if (e.code === 'KeyL') toggleLoop();
+  else if (e.code === 'KeyC') toggleCountIn();
   else if (e.key === 'Home' && !slider) player.seek(0);
   else return;
   e.preventDefault();
