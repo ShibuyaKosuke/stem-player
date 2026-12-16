@@ -32,7 +32,7 @@ main { min-width:0; min-height:0; display:grid; }
 header { display:flex; align-items:center; gap:8px; padding:14px 20px; }
 h1 { font-size:17px; font-weight:600; margin:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #lanes { position:relative; display:flex; flex-direction:column; overflow-y:auto; border-block:1px solid var(--line); }
-.lane { flex:1 0 auto; min-height:76px; display:grid; grid-template-columns:200px minmax(0,1fr); border-bottom:1px solid var(--line); }
+.lane { flex:1 0 auto; min-height:104px; display:grid; grid-template-columns:200px minmax(0,1fr); border-bottom:1px solid var(--line); }
 .lane:last-child { border-bottom:0; }
 .strip { padding:8px 14px; background:var(--panel); border-left:4px solid var(--c); display:grid; align-content:center; gap:6px; }
 .strip div { display:flex; gap:6px; align-items:center; }
@@ -41,6 +41,8 @@ h1 { font-size:17px; font-weight:600; margin:0; flex:1; overflow:hidden; text-ov
 .toggle.mute[aria-pressed=true] { background:#e0604f; border-color:#e0604f; color:#fff; }
 .toggle.solo[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:#221a08; }
 .strip input { width:100%; margin:0; }
+.strip .pan { gap:4px; }
+.strip .pan-value { width:44px; flex:none; padding:0; font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; }
 .wave { position:relative; min-height:0; cursor:text; touch-action:none; }
 .wave canvas { position:absolute; inset:0; width:100%; height:100%; }
 .lane.silent canvas { opacity:.22; }

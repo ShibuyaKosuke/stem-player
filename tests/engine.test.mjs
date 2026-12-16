@@ -84,3 +84,56 @@ test('キーを0に戻すと、元の音をそのまま鳴らす位置に戻る'
   assert.equal(engine.pos, engine.ideal);
   assert.ok(Number.isInteger(engine.pos));
 });
+
+/** 左右で別の音を持つステムを、パンを決めて鳴らし、左右の出力を返す。 */
+function playStereo(pan, { seconds = 0.5, changeTo = null } = {}) {
+  const l = new Int16Array(LENGTH).fill(10000), r = new Int16Array(LENGTH).fill(2000);
+  const engine = new StemEngine();
+  engine.load([{ l, r }], new Uint8Array(Math.ceil(LENGTH / 256)), LENGTH);
+  engine.stems[0].pan = engine.stems[0].panTarget = pan;
+  engine.playing = true;
+  const left = [], right = [];
+  for (let at = 0; at < RATE * seconds; at += 128) {
+    if (changeTo != null && at >= RATE * seconds / 2) engine.stems[0].panTarget = changeTo;
+    const L = new Float32Array(128), R = new Float32Array(128);
+    engine.process(L, R);
+    left.push(...L); right.push(...R);
+  }
+  return { left, right };
+}
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-3, `${actual} ≠ ${expected}`);
+const L = 10000 / 32768, R = 2000 / 32768; // 左右それぞれの元の大きさ
+
+test('パンが中央なら、左右の音はそのまま', () => {
+  const { left, right } = playStereo(0);
+  near(left.at(-1), L); near(right.at(-1), R);
+});
+
+test('右いっぱいなら、左右を混ぜた音を右だけで鳴らす', () => {
+  const { left, right } = playStereo(1);
+  near(left.at(-1), 0); near(right.at(-1), (L + R) / 2);
+});
+
+test('左いっぱいなら、左右を混ぜた音を左だけで鳴らす', () => {
+  const { left, right } = playStereo(-1);
+  near(left.at(-1), (L + R) / 2); near(right.at(-1), 0);
+});
+
+test('右へ半分寄せると、左の音の一部が右へ移る', () => {
+  const { left, right } = playStereo(0.5);
+  near(left.at(-1), L * 0.5); near(right.at(-1), L * 0.25 + R * 0.75);
+});
+
+test('パンを変えると、急に飛ばず少しずつ移る', () => {
+  const { left, right } = playStereo(0, { seconds: 1, changeTo: 1 });
+  const step = Math.max(...left.slice(1).map((v, i) => Math.abs(v - left[i])), ...right.slice(1).map((v, i) => Math.abs(v - right[i])));
+  assert.ok(step < 0.01, `1サンプルでの変化 ${step}`);
+  near(left.at(-1), 0); near(right.at(-1), (L + R) / 2);
+});
+
+test('読み込んだパートは、音量1・パン中央から始まる', () => {
+  const engine = makeEngine();
+  engine.stems.push({ ...engine.stems[0] });
+  engine.load(engine.stems, new Uint8Array(1), LENGTH);
+  assert.deepEqual(engine.stems.map(s => [s.pan, s.panTarget, s.target]), [[0, 0, 1], [0, 0, 1]]);
+});

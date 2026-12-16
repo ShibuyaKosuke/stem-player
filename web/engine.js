@@ -24,6 +24,15 @@ function read(samples, x) {
   return f ? a + ((samples[i + 1] || 0) - a) * f : a;
 }
 
+/** パン (-1: 左 〜 0: 中央 〜 1: 右) を、左右の出力を作る係数 [左←左, 左←右, 右←左, 右←右] にする。
+   ステレオの音の広がりは中央で元のまま。寄せるにつれて反対側の音も寄せた側へ移し、
+   端では左右を混ぜた音を片側だけで鳴らす（音が消えないように）。 */
+function panMatrix(pan) {
+  if (pan >= 0) return [1 - pan, 0, pan / 2, 1 - pan / 2];
+  const q = -pan;
+  return [1 - q / 2, q / 2, 0, 1 - q];
+}
+
 class StemEngine {
   constructor() {
     this.rate = 1;
@@ -33,7 +42,7 @@ class StemEngine {
   }
 
   load(stems, onsets, length) {
-    this.stems = stems; // { l, r: Int16Array, gain, target }
+    this.stems = stems.map(s => ({ gain: 1, target: 1, pan: 0, panTarget: 0, ...s })); // l, r: Int16Array
     this.length = length;
     // 累積和にして、範囲内のアタックの有無をすぐ調べられるようにする
     this.onsetSum = new Uint32Array(onsets.length + 1);
@@ -166,13 +175,15 @@ class StemEngine {
   mix(left, right, at, count) {
     const { fade, pos, step } = this;
     const smoothing = 1 - Math.exp(-count / 441);
+    // 音量とパンは、急に変えるとプツッと鳴るので少しずつ近づける
+    const approach = (from, to) => { const v = from + (to - from) * smoothing; return Math.abs(v - to) < 1e-4 ? to : v; };
     for (const stem of this.stems) {
-      const g0 = stem.gain;
-      let g1 = g0 + (stem.target - g0) * smoothing;
-      if (Math.abs(g1 - stem.target) < 1e-4) g1 = stem.target;
-      stem.gain = g1;
+      const g0 = stem.gain, g1 = stem.gain = approach(g0, stem.target);
+      const p0 = stem.pan, p1 = stem.pan = approach(p0, stem.panTarget);
       if (g0 === 0 && g1 === 0) continue;
       const { l, r } = stem, slope = (g1 - g0) / count / 32768, base = g0 / 32768;
+      const centred = p0 === 0 && p1 === 0;
+      const m0 = panMatrix(p0), m1 = panMatrix(p1), dm = m1.map((v, k) => (v - m0[k]) / count);
       for (let i = 0; i < count; i++) {
         const gain = base + slope * i, p = pos + i * step;
         let a = read(l, p), b = read(r, p);
@@ -181,8 +192,13 @@ class StemEngine {
           a = a * w + read(l, q) * (1 - w);
           b = b * w + read(r, q) * (1 - w);
         }
-        left[at + i] += a * gain;
-        right[at + i] += b * gain;
+        if (centred) {
+          left[at + i] += a * gain;
+          right[at + i] += b * gain;
+        } else {
+          left[at + i] += ((m0[0] + dm[0] * i) * a + (m0[1] + dm[1] * i) * b) * gain;
+          right[at + i] += ((m0[2] + dm[2] * i) * a + (m0[3] + dm[3] * i) * b) * gain;
+        }
       }
     }
     if (fade) {
@@ -211,8 +227,8 @@ if (typeof registerProcessor === 'function') {
       this.port.onmessage = ({ data }) => {
         const e = this.engine;
         if (data.ticket) this.ticket = data.ticket;
-        if (data.type === 'load') e.load(data.stems.map(s => ({ ...s, gain: 1, target: 1 })), data.onsets, data.length);
-        else if (data.type === 'gains') e.stems.forEach((s, i) => { s.target = data.gains[i]; });
+        if (data.type === 'load') e.load(data.stems, data.onsets, data.length);
+        else if (data.type === 'gains') e.stems.forEach((s, i) => { s.target = data.gains[i]; s.panTarget = data.pans?.[i] ?? 0; });
         else if (data.type === 'play') { e.seek(data.at * RATE); e.ended = false; e.playing = true; }
         else if (data.type === 'pause') e.playing = false;
         else if (data.type === 'seek') e.seek(data.at * RATE);
