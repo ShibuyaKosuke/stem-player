@@ -77,7 +77,7 @@ const player = {
       t.lane.classList.toggle('silent', silent);
       return silent ? 0 : t.volume;
     });
-    this.send('gains', { gains });
+    this.send('gains', { gains, pans: this.tracks.map(t => t.pan) });
   },
 };
 
@@ -491,7 +491,7 @@ async function load(song) {
   $('delete').onclick = () => remove(song);
   const length = Math.max(...stems.map(s => s.l.length));
   player.duration = length / ctx.sampleRate;
-  player.tracks = song.stems.map((stem, i) => makeTrack(stem, findPeaks(stems[i].l)));
+  player.tracks = song.stems.map((stem, i) => makeTrack(stem, { l: findPeaks(stems[i].l), r: findPeaks(stems[i].r) }));
   player.send('load', { stems, onsets: findOnsets(stems, length), length }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
   player.setRate(player.rate);
   player.setKey(player.key);
@@ -519,6 +519,9 @@ function findPeaks(samples) {
   return peaks;
 }
 
+/** パンの表示。-1〜1を L100〜C〜R100 にする。 */
+const panLabel = pan => Math.abs(pan) < 0.005 ? 'C' : `${pan < 0 ? 'L' : 'R'}${Math.round(Math.abs(pan) * 100)}`;
+
 function makeTrack(stem, peaks) {
   const [label, color] = STEMS[stem];
   const lane = document.createElement('div');
@@ -527,14 +530,26 @@ function makeTrack(stem, peaks) {
   lane.innerHTML = `<div class="strip"><div><strong>${label}</strong>
     <button class="toggle mute" aria-pressed="false" aria-label="${label}をミュート" title="ミュート">M</button>
     <button class="toggle solo" aria-pressed="false" aria-label="${label}をソロ" title="ソロ">S</button></div>
-    <input type="range" min="0" max="1" step="0.01" value="1" aria-label="${label}の音量"></div>
+    <input class="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="${label}の音量" title="音量">
+    <div class="pan"><input type="range" min="-1" max="1" step="0.05" value="0" aria-label="${label}のパン" title="パン（左右の位置）。ダブルクリックで中央に戻す">
+    <button class="pan-value" title="クリックで中央に戻す">C</button></div></div>
     <div class="wave"><canvas></canvas></div>`;
-  const track = { stem, peaks, lane, color, volume: 1, mute: false, solo: false };
+  const track = { stem, peaks, lane, color, volume: 1, pan: 0, mute: false, solo: false };
   for (const kind of ['mute', 'solo']) {
     const button = lane.querySelector('.' + kind);
     button.onclick = () => { track[kind] = !track[kind]; button.setAttribute('aria-pressed', track[kind]); player.mix(); };
   }
-  lane.querySelector('input').oninput = e => { track.volume = +e.target.value; player.mix(); };
+  lane.querySelector('.volume').oninput = e => { track.volume = +e.target.value; player.mix(); };
+  const pan = lane.querySelector('.pan input'), panValue = lane.querySelector('.pan-value');
+  const setPan = value => {
+    track.pan = value;
+    pan.value = value;
+    panValue.textContent = panLabel(value);
+    pan.setAttribute('aria-valuetext', panValue.textContent);
+    player.mix();
+  };
+  pan.oninput = () => setPan(+pan.value);
+  pan.ondblclick = panValue.onclick = () => setPan(0);
   const wave = lane.querySelector('.wave');
   const seek = e => {
     const box = wave.getBoundingClientRect();
@@ -551,14 +566,24 @@ function drawAll() {
     const canvas = lane.querySelector('canvas'), scale = devicePixelRatio;
     const w = canvas.width = Math.round(canvas.clientWidth * scale), h = canvas.height = Math.round(canvas.clientHeight * scale);
     const g = canvas.getContext('2d'), step = player.duration * ctx.sampleRate / 256 / w;
-    g.fillStyle = color;
-    for (let x = 0; x < w; x++) {
-      let peak = 0;
-      const end = Math.min(peaks.length, (x + 1) * step);
-      for (let i = Math.floor(x * step); i < end; i++) peak = Math.max(peak, peaks[i]);
-      const bar = Math.max(scale, peak * h * 0.92);
-      g.fillRect(x, (h - bar) / 2, 1, bar);
+    // 上半分に左チャンネル、下半分に右チャンネルを描く
+    const half = h / 2;
+    for (const [channel, top] of [[peaks.l, 0], [peaks.r, half]]) {
+      g.fillStyle = color;
+      for (let x = 0; x < w; x++) {
+        let peak = 0;
+        const end = Math.min(channel.length, (x + 1) * step);
+        for (let i = Math.floor(x * step); i < end; i++) peak = Math.max(peak, channel[i]);
+        const bar = Math.max(scale, peak * half * 0.88);
+        g.fillRect(x, top + (half - bar) / 2, 1, bar);
+      }
     }
+    g.fillStyle = '#ffffff1a';
+    g.fillRect(0, Math.round(half), w, scale);
+    g.font = `${10 * scale}px -apple-system, sans-serif`;
+    g.fillStyle = '#c3cad1b0';
+    g.fillText('L', 4 * scale, 12 * scale);
+    g.fillText('R', 4 * scale, half + 12 * scale);
     g.fillStyle = '#ffffff2e';
     for (const bar of markedBars(canvas.clientWidth)) g.fillRect(Math.round(bar.beats[0] / player.duration * w), 0, scale, h);
   }
