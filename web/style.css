@@ -28,7 +28,7 @@ main { min-width:0; min-height:0; display:grid; }
 #message { place-self:center; text-align:center; color:var(--dim); max-width:460px; padding:24px; font-size:14px; overflow-wrap:anywhere; }
 #message:empty { display:none; }
 #message button { margin:14px 4px 0; color:var(--text); }
-#mixer { display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; min-height:0; min-width:0; }
+#mixer { display:grid; grid-template-rows:auto auto auto minmax(0,1fr) auto; min-height:0; min-width:0; }
 header { display:flex; align-items:center; gap:8px; padding:14px 20px; }
 h1 { font-size:17px; font-weight:600; margin:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #lanes { position:relative; display:flex; flex-direction:column; overflow-y:auto; border-block:1px solid var(--line); }
@@ -66,4 +66,22 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #speed-value { width:58px; padding-inline:0; color:var(--text); font-variant-numeric:tabular-nums; }
 #region { position:absolute; top:0; left:calc(200px + (100% - 200px) * var(--from)); width:calc((100% - 200px) * var(--size)); min-width:2px; background:#4f8fd633; border-inline:1px solid #7db4f0; pointer-events:none; z-index:3; }
 #region.off { background:#8a949e1c; border-color:#8a949e80; }
+#lyrics { padding:0 20px 12px; display:flex; align-items:center; gap:12px; color:var(--dim); min-height:52px; }
+#lyrics-lines { flex:1; min-width:0; display:grid; }
+#lyrics .line { background:none; border:0; padding:0; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:text; -webkit-user-select:text; }
+#lyrics .line:empty { display:none; }
+#lyric-now { font-size:18px; font-weight:600; color:var(--text); }
+#lyric-now.past { color:var(--dim); }
+#lyric-next { color:var(--dim); }
+#lyrics .line:hover { text-decoration:underline; text-underline-offset:3px; }
+#lyrics-dialog { width:min(560px, 90vw); max-height:80vh; padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
+#lyrics-dialog::backdrop { background:#0009; }
+#lyrics-dialog[open] { display:flex; flex-direction:column; }
+#lyrics-dialog h2 { font-size:15px; margin:0; flex:1; }
+#lyrics-dialog .hint { margin:0; padding:0 20px 8px; color:var(--dim); font-size:12px; }
+#lyrics-list { list-style:none; margin:0; padding:0 12px 16px; overflow-y:auto; }
+#lyrics-list button { display:grid; grid-template-columns:44px 1fr; gap:8px; width:100%; text-align:left; background:none; border:0; padding:5px 8px; user-select:text; -webkit-user-select:text; }
+#lyrics-list button:hover { background:#272c32; }
+#lyrics-list button[aria-current=true] { background:#333a42; color:var(--accent); }
+#lyrics-list small { color:var(--dim); font-variant-numeric:tabular-nums; padding-top:1px; }
 #drop { position:fixed; inset:12px; border:2px dashed var(--accent); border-radius:12px; background:#16191de8; display:grid; place-items:center; font-size:20px; z-index:9; pointer-events:none; }

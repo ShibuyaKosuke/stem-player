@@ -64,6 +64,10 @@ class Handler(BaseHTTPRequestHandler):
             file = library.beats_path(parts[2])
             if file and file.exists():
                 return self.send_body(file.read_bytes(), "application/json")
+        if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "lyrics":
+            file = library.lyrics_path(parts[2])
+            if file and file.exists():
+                return self.send_body(file.read_bytes(), "application/json")
         self.reply({"error": "見つかりません"}, 404)
 
     def send_audio(self, file):
@@ -96,6 +100,8 @@ class Handler(BaseHTTPRequestHandler):
             if action == "retry" and library.retry(song_id):
                 return self.reply({"ok": True})
             if action == "analyze" and library.analyze(song_id):
+                return self.reply({"ok": True})
+            if action == "transcribe" and library.transcribe(song_id):
                 return self.reply({"ok": True})
             if action == "adjust":
                 query = parse_qs(url.query)
