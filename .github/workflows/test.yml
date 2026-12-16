@@ -1,0 +1,37 @@
+name: テスト
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: 画面と再生エンジン
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test tests/*.test.mjs
+
+  python:
+    name: コードの推定とジョブ
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      # テストで使うのはこの2つだけ。torchなど数GBの依存は入れない（バージョンはuv.lockに合わせる）
+      - run: >
+          uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0
+          python -m unittest discover -v tests
