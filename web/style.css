@@ -63,6 +63,8 @@ footer { display:flex; flex-wrap:wrap; align-items:center; gap:10px 12px; paddin
 #loop[aria-pressed=true] { background:#4f8fd6; border-color:#4f8fd6; color:#fff; }
 input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; }
 #speed { width:90px; }
+#key-down, #key-up { width:30px; padding-inline:0; }
+#key-value { width:40px; padding-inline:0; color:var(--text); font-variant-numeric:tabular-nums; }
 #speed-value { width:58px; padding-inline:0; color:var(--text); font-variant-numeric:tabular-nums; }
 #region { position:absolute; top:0; left:calc(200px + (100% - 200px) * var(--from)); width:calc((100% - 200px) * var(--size)); min-width:2px; background:#4f8fd633; border-inline:1px solid #7db4f0; pointer-events:none; z-index:3; }
 #region.off { background:#8a949e1c; border-color:#8a949e80; }
