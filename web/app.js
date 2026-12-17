@@ -15,6 +15,7 @@ const post = (id, action) => api(`/${id}/${action}`, { method: 'POST' });
 // 中身を書き換えると、WebKitでは押している途中のボタンのclickが消える。変化したときだけ更新する
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const clockTenth = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 
 /* ---------- 再生 ----------
    音を作るのは engine.js（音声スレッド）。ここでは指示を送り、報告された位置を表示に使う。 */
@@ -443,7 +444,7 @@ const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A'
 async function syncTab() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
-  if (tab.songId !== song.id) { tab.songId = song.id; tab.data = null; tab.page = null; }
+  if (tab.songId !== song.id) { tab.songId = song.id; tab.data = null; tab.page = null; $('tab-notes').replaceChildren(); }
   if (song.tab !== 'done') tab.data = null;
   const state = song.tab ?? null;
   $('tab-start').hidden = state != null || !song.stems.includes('guitar');
@@ -490,6 +491,7 @@ function drawTab() {
   if (canvas.width !== Math.round(w * scale)) canvas.width = Math.round(w * scale);
   if (canvas.height !== Math.round(h * scale)) canvas.height = Math.round(h * scale);
   const g = canvas.getContext('2d'), now = player.position, page = tabPage(now);
+  if (tab.page?.start !== page.start || tab.page?.end !== page.end) listTabNotes(page);
   tab.page = page;
   g.setTransform(scale, 0, 0, scale, 0, 0);
   g.clearRect(0, 0, w, h);
@@ -533,6 +535,18 @@ function drawTab() {
     g.fillStyle = '#f2b84bcc';
     g.fillRect(Math.round(x(now)), top - 9, 1.5, y(6) - top + 18);
   }
+}
+
+/** 画面に描いた音を、読み上げとキーボードで使えるボタンの一覧にもする。 */
+function listTabNotes(page) {
+  const notes = tab.data.notes.filter(n => n.start >= page.start - 0.01 && n.start < page.end);
+  $('tab-notes').replaceChildren(...notes.map(note => {
+    const li = document.createElement('li'), button = document.createElement('button');
+    button.textContent = `${clockTenth(note.start)} ${note.string}弦 ${note.fret}フレット（${NOTE_NAMES[note.pitch % 12]}${Math.floor(note.pitch / 12) - 1}）`;
+    button.onclick = () => player.seek(note.start);
+    li.append(button);
+    return li;
+  }));
 }
 
 async function startTab() {

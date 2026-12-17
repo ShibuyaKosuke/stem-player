@@ -82,9 +82,11 @@ def activations(audio, progress=lambda percent: None):
         outputs["note"].append(note)
         outputs["onset"].append(onset)
         progress(int(90 * min(len(starts), b + 16) / len(starts)))
-    frames = int(np.floor(len(audio) * FPS / RATE))
     half = OVERLAP_FRAMES // 2
-    return {k: np.concatenate(v)[:, half:-half].reshape(-1, HIGHEST + 1)[:frames] for k, v in outputs.items()}
+    out = {k: np.concatenate(v)[:, half:-half].reshape(-1, HIGHEST + 1) for k, v in outputs.items()}
+    # 曲の長さまでのフレームを残す。本家のように「長さ×86」で切ると、86.13フレーム/秒との差で曲末が欠ける
+    frames = int(np.sum(frame_times(len(out["note"])) < len(audio) / RATE))
+    return {k: v[:frames] for k, v in out.items()}
 
 
 def frame_times(count):
@@ -114,6 +116,8 @@ def decode(note, onset, low=LOWEST, high=HIGHEST):
         rise = onset.max() * rise / rise.max()
     onset = np.maximum(onset, rise)
 
+    # 発音の印がない音は拾わない。本家の melodia_trick（残った強さから音符を足す処理）は、
+    # ギターでは余韻や倍音を余計な音として載せやすく、タブ譜が読みにくくなるので使わない。
     # 前後のフレームより強い発音だけを候補にし、後ろから順に音符にする。
     # 頂上が2フレーム続くと Basic Pitch はどちらも候補にせず音を落とすので、前側を候補にする
     peak = np.zeros_like(onset)
@@ -200,33 +204,34 @@ def playable(group):
 
 def fret(notes):
     """音符（{start, end, pitch, amplitude}）に弦とフレットを割り当てる。
-    左手の移動が少なく押さえやすい並びを、全体で選ぶ（ビタビ。手の位置は各候補の最善の経路のものを使う）。"""
+    左手の移動が少なく押さえやすい並びを、全体で選ぶ（ビタビ）。
+    後の移動の難しさは手の位置で変わるので、(押さえ方, 手の位置) ごとに最善の経路を残す。"""
     groups = [g for g in (playable(g) for g in chords_of(notes)) if g[0]]
     if not groups:
         return []
-    # 各段: [(ここまでの合計, 1つ前の候補の番号, 手の位置)]
+    # 各段: { (押さえ方の番号, 手の位置): (ここまでの合計, 1つ前の段の状態) }
     table = []
     for k, (group, options) in enumerate(groups):
         gap = group[0]["start"] - groups[k - 1][0][0]["start"] if k else 0
-        row = []
-        for option in options:
-            cost, frets = shape_cost(option)
-            if not table:
-                row.append((cost, None, move(None, frets, gap)[1]))
-                continue
-            steps = [(before[0] + m[0], j, m[1]) for j, before in enumerate(table[-1])
-                     for m in [move(before[2], frets, gap)]]
-            total, best, hand = min(steps)
-            row.append((total + cost, best, hand))
+        shapes = [shape_cost(option) for option in options]
+        previous = table[-1] if table else {None: (0.0, None)}
+        row = {}
+        for state, (total, _) in previous.items():
+            hand = state[1] if state else None
+            for i, (cost, frets) in enumerate(shapes):
+                step, after = move(hand, frets, gap)
+                value = total + step + cost
+                if (i, after) not in row or value < row[(i, after)][0]:
+                    row[(i, after)] = (value, state)
         table.append(row)
-    choice = min(range(len(table[-1])), key=lambda j: table[-1][j][0])
+    state = min(table[-1], key=lambda s: table[-1][s][0])
     out = []
     for k in range(len(groups) - 1, -1, -1):
         group, options = groups[k]
-        for n, (string, f) in zip(group, options[choice]):
+        for n, (string, f) in zip(group, options[state[0]]):
             out.append({"start": n["start"], "end": n["end"], "pitch": n["pitch"],
                         "string": len(TUNING) - string, "fret": f})
-        choice = table[k][choice][1]
+        state = table[k][state][1]
     return sorted(out, key=lambda n: (n["start"], n["string"]))
 
 

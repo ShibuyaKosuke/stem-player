@@ -62,7 +62,8 @@
       <button id="lyrics-retry" hidden>もう一度書き起こす</button>
     </div>
     <div id="tab" hidden>
-      <canvas id="tab-staff" hidden title="クリックでその位置へ移動"></canvas>
+      <canvas id="tab-staff" hidden title="クリックでその位置へ移動" aria-hidden="true"></canvas>
+      <ol id="tab-notes" class="sr-only" aria-label="表示中のタブ譜の音"></ol>
       <div id="tab-side">
         <span id="tab-note"></span>
         <button id="tab-retry" hidden>もう一度採譜する</button>
