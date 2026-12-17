@@ -613,12 +613,18 @@ class Library:
             if source.resolve() in target.resolve().parents:
                 raise ValueError("今のライブラリの中のフォルダは選べません")
             target.mkdir(parents=True, exist_ok=True)
-            moved = 0
+            moved = []
             if move:
-                for song_id in list(self.songs):
-                    if (source / song_id).is_dir() and not (target / song_id).exists():
-                        shutil.move(str(source / song_id), str(target / song_id))
-                        moved += 1
+                try:
+                    for song_id in list(self.songs):
+                        if (source / song_id).is_dir() and not (target / song_id).exists():
+                            shutil.move(str(source / song_id), str(target / song_id))
+                            moved.append(song_id)
+                except OSError:
+                    # 途中で失敗したら（容量不足など）、移した曲を元に戻し、場所も変えない
+                    for song_id in moved:
+                        shutil.move(str(target / song_id), str(source / song_id))
+                    raise
                 # セットリストは、新しい場所にあるものに、まだないものを足す
                 try:
                     there = json.loads((target / "setlists.json").read_text(encoding="utf-8"))
@@ -633,7 +639,7 @@ class Library:
             self.songs, self.setlists, self.mtimes, self.syncing = {}, [], {}, set()
             self.setlists_mtime = None
             self._load()
-        return {"library": str(target), "moved": moved}
+        return {"library": str(target), "moved": len(moved)}
 
     def _enqueue(self, song_id, job):
         """このパソコンの順番待ちに入れる。ほかのパソコンが同じ曲を重ねて処理しないよう、処理するパソコンを記録する。"""

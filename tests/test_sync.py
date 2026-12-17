@@ -120,6 +120,26 @@ class ChangeLibraryTest(Base):
         self.assertEqual(lib.list(), [])
         self.assertTrue((self.library / "song1").exists(), "移さなければ元の場所に残る")
 
+    def test_failed_move_is_rolled_back(self):
+        for song_id in ("song1", "song2", "song3"):
+            write_song(self.library, song_id)
+        lib = self.library_for("pc-a")
+        target = self.root / "Dropbox" / "Stem Player"
+        real_move, calls = separator.shutil.move, []
+
+        def move(src, dst):  # 2曲目で容量が足りなくなったことにする
+            calls.append(src)
+            if len(calls) == 2:
+                raise OSError("容量が足りません")
+            return real_move(src, dst)
+        with mock.patch.object(separator.shutil, "move", side_effect=move):
+            with self.assertRaises(OSError):
+                lib.change_library(str(target), move=True)
+        self.assertEqual(separator.LIBRARY, self.library, "場所は変えない")
+        self.assertEqual(sorted(p.name for p in self.library.iterdir() if p.is_dir()), ["song1", "song2", "song3"],
+                         "移した曲も元に戻す")
+        self.assertEqual(len(lib.list()), 3)
+
     def test_refuses(self):
         lib = self.library_for("pc-a")
         for path in ("", "relative/folder", str(self.library / "inside")):
