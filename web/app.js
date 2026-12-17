@@ -1095,6 +1095,11 @@ async function remove(song) {
 async function addFiles(files) {
   const model = $('model').value;
   for (const file of files) {
+    // 著作権保護（DRM）付きの形式は、送る前に知らせる（中身で見分けるものは、受け取ったあとにサーバーが断る）
+    if (/\.(m4p|aax?)$/i.test(file.name)) {
+      alert(`「${file.name}」は著作権保護（DRM）付きのファイルなので、分割できません。CDから取り込んだ曲や、保護のない形式で購入した曲（iTunes Storeの.m4aなど）を使ってください。`);
+      continue;
+    }
     notice = `「${file.name}」を追加しています…`; render();
     try {
       const song = await api(`?model=${model}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
