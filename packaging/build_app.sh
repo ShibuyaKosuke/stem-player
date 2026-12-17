@@ -19,8 +19,17 @@ mkdir -p "$APP/Contents/MacOS" "$RESOURCES/app"
 
 echo "== Python $PYTHON_VERSION を入れる"
 uv python install "$PYTHON_VERSION"
-PYTHON_HOME=$(dirname "$(dirname "$(uv python find --no-project "$PYTHON_VERSION")")")
+# uv python find は ~/.local/bin の入り口（リンク）を返すことがあるので、Python 自身に本体の場所を聞く
+PYTHON_HOME=$("$(uv python find --no-project "$PYTHON_VERSION")" -c "import sys; print(sys.base_prefix)")
+echo "Python の本体: $PYTHON_HOME"
 cp -R "$PYTHON_HOME" "$RESOURCES/python"
+# アプリの外を指すリンクがあると署名できないので、中身のコピーに置き換える
+find "$RESOURCES/python" -type l | while read -r link; do
+    target=$(readlink "$link")
+    case "$target" in
+        /*) echo "アプリの外を指すリンクを置き換えます: ${link#$APP/} -> $target"; rm "$link"; cp -R "$target" "$link" ;;
+    esac
+done
 PYTHON="$RESOURCES/python/bin/python3"
 
 echo "== 依存を入れる（uv.lock と同じ版）"
