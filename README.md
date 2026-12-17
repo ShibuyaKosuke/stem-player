@@ -85,6 +85,10 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
     node --test tests/*.test.mjs   # 再生エンジン（速度・キー・区間リピート・パン・カウントイン）、コードの表記
     .venv/bin/python -m unittest discover tests   # コードの推定、タブ譜の採譜、歌詞の手直し、曲の整理、解析・書き起こし・採譜のジョブ
 
+## ドキュメント
+
+使い方は [Wiki](https://github.com/ShibuyaKosuke/stem-player/wiki) にまとめています。Wikiの元は `wiki/` フォルダで、main に入ると GitHub Actions が Wiki に反映します（Wiki 側で直した内容は上書きされるので、`wiki/` を直してください）。
+
 ## ライセンス
 
 [MIT](LICENSE)。`models/basic_pitch/` のモデルは Spotify の Basic Pitch のもので、Apache License 2.0（[models/basic_pitch/LICENSE](models/basic_pitch/LICENSE)）です。
