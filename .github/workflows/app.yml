@@ -1,0 +1,85 @@
+name: 配布用のアプリ
+
+# Python と依存をすべて中に入れた Stem Player.app を作り（packaging/build_app.sh）、
+# Homebrew や uv がない状態で、起動と、学習済みのモデルでの処理の通し実行を確かめる。
+# できたアプリは、このワークフローの実行結果の「Artifacts」からダウンロードできる。#22
+on:
+  push:
+    branches: [main]
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - "*.py"
+      - web/**
+      - models/**
+      - icon/**
+      - packaging/**
+      - tests/smoke_models.py
+      - .github/workflows/app.yml
+  pull_request:
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - "*.py"
+      - web/**
+      - models/**
+      - icon/**
+      - packaging/**
+      - tests/smoke_models.py
+      - .github/workflows/app.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Mac 用のアプリを作る
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      APP: dist/Stem Player.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: アプリを作る
+        run: packaging/build_app.sh dist
+      - name: アプリの外のものを使っていないか（Homebrew・uv なしで読み込めるか）
+        run: |
+          env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            "$APP/Contents/Resources/python/bin/python3" -c "
+          import sys, torch, demucs, av, webview, faster_whisper, onnxruntime, beat_this, soundfile, send2trash
+          print(sys.executable); print('torch', torch.__version__, 'MPS', torch.backends.mps.is_available())"
+      - name: 起動して、画面と API が返ってくるか
+        run: |
+          export STEM_PLAYER_LIBRARY="$RUNNER_TEMP/library" STEM_PLAYER_SETTINGS="$RUNNER_TEMP/settings.json"
+          "$APP/Contents/MacOS/Stem Player" --serve > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for i in $(seq 1 60); do URL=$(head -1 "$RUNNER_TEMP/serve.log" | grep -o 'http://[^ ]*' || true); [ -n "$URL" ] && break; sleep 1; done
+          echo "URL: $URL"
+          curl -sf "$URL" | grep -q "Stem Player"
+          curl -sf -H "X-Stem-Player: 1" "${URL}api/songs"
+          echo
+          kill %1
+      - name: アプリの中のコードとPythonで、モデルを通しで動かす（ffmpeg なし）
+        run: |
+          env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            STEM_PLAYER_SETTINGS="$RUNNER_TEMP/settings.json" STEM_PLAYER_APP_DIR="$PWD/$APP/Contents/Resources/app" \
+            "$APP/Contents/Resources/python/bin/python3" tests/smoke_models.py
+      - name: 大きさ
+        run: |
+          du -sh "$APP" | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sh "$APP/Contents/Resources/python/lib/python3.11/site-packages/"* | sort -h | tail -8 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: まとめる
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/Stem-Player-mac.zip
+          du -sh dist/Stem-Player-mac.zip | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stem-Player-mac
+          path: dist/Stem-Player-mac.zip
+          retention-days: 14
+          compression-level: 0  # zip 済み
