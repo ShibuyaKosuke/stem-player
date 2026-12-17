@@ -23,6 +23,7 @@ PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/engine.js": ("engine.js", "text/javascript"),
          "/style.css": ("style.css", "text/css")}
 library = Library()
+window = None  # ネイティブのウィンドウ（--serve のときはなし）。フォルダを選ぶ画面に使う
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,6 +60,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/")
         if path == "/api/setlists":
             return self.reply(library.list_setlists())
+        if path == "/api/settings":
+            return self.reply({**library.settings(), "can_choose": window is not None})
         if len(parts) == 5 and parts[:2] == ["api", "songs"] and parts[3] == "stems":
             file = library.stem_path(parts[2], parts[4])
             if file and file.exists():
@@ -106,6 +109,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(song, 201)
         if parts[:2] == ["api", "setlists"]:
             return self.setlist_action(parts[2:])
+        if url.path == "/api/settings/library":
+            try:
+                body = self.read_json()
+                return self.reply(library.change_library(body["path"], bool(body.get("move"))))
+            except (AttributeError, KeyError, TypeError, ValueError) as e:
+                return self.reply({"error": str(e)}, 400)
+            except OSError as e:
+                return self.reply({"error": f"フォルダを使えませんでした: {e}"}, 400)
+        if url.path == "/api/settings/choose":
+            return self.reply({"path": choose_folder()})
         if len(parts) == 4 and parts[:2] == ["api", "songs"]:
             song_id, action = unquote(parts[2]), parts[3]
             if action == "rename":
@@ -197,6 +210,16 @@ def reveal(folder):
         subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", folder])
 
 
+def choose_folder():
+    """フォルダを選ぶ画面を出し、選んだフォルダを返す（キャンセルならNone）。"""
+    if window is None:
+        return None
+    import webview
+    kind = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
+    result = window.create_file_dialog(kind)
+    return str(result[0]) if result else None
+
+
 def set_dock_icon():
     """実行中のプロセスはPythonなので、Dockのアイコンは自分で設定する。"""
     from AppKit import NSApplication, NSImage
@@ -225,6 +248,7 @@ def set_windows_icon():
 
 
 def main():
+    global window
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     url = f"http://127.0.0.1:{server.server_port}/"
