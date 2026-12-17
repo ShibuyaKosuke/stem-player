@@ -1,4 +1,4 @@
-"""楽曲ライブラリの管理と、Demucsによる分割・拍とコードの解析・歌詞の書き起こしジョブの実行。"""
+"""楽曲ライブラリの管理と、Demucsによる分割・拍とコードの解析・歌詞の書き起こし・タブ譜の採譜ジョブの実行。"""
 import json
 import os
 import queue
@@ -17,7 +17,7 @@ LIBRARY = Path(os.environ.get("STEM_PLAYER_LIBRARY", Path.home() / "Music" / "St
 MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
 STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 PERCENT = re.compile(r"(\d+)%\|")
-LYRICS_PROGRESS = re.compile(r"^progress (\d+)$")
+PROGRESS = re.compile(r"^progress (\d+)$")
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
 
 
@@ -59,6 +59,11 @@ class Library:
             song = self.songs.get(song_id)
             return LIBRARY / song_id / "lyrics.json" if song and song["lyrics"] == "done" else None
 
+    def tab_path(self, song_id):
+        with self.lock:
+            song = self.songs.get(song_id)
+            return LIBRARY / song_id / "tab.json" if song and song["tab"] == "done" else None
+
     def chords(self, song_id):
         """拍ごとのコード。手で直した拍は、検出結果と置き換えて返す。"""
         with self.lock:
@@ -97,7 +102,7 @@ class Library:
                 "source": source.name, "created": time.time(), "stems": [],
                 "status": "queued", "progress": 0, "error": None,
                 "beats": None, "first_beat": None, "bar_scale": 1, "chords": None,
-                "lyrics": None, "lyrics_progress": 0}
+                "lyrics": None, "lyrics_progress": 0, "tab": None, "tab_progress": 0}
         with self.lock:
             self.songs[song_id] = song
             self._save(song)
@@ -160,14 +165,21 @@ class Library:
 
     def transcribe(self, song_id):
         """ボーカルのステムから歌詞を書き起こす予約をする。"""
+        return self._reserve(song_id, "lyrics", "vocals")
+
+    def transcribe_tab(self, song_id):
+        """ギターのステムからタブ譜を採譜する予約をする。"""
+        return self._reserve(song_id, "tab", "guitar")
+
+    def _reserve(self, song_id, kind, stem):
         with self.lock:
             song = self.songs.get(song_id)
-            if (not song or song["status"] != "done" or "vocals" not in song["stems"]
-                    or song["lyrics"] in ("queued", "processing")):
+            if (not song or song["status"] != "done" or stem not in song["stems"]
+                    or song[kind] in ("queued", "processing")):
                 return False
-            song.update(lyrics="queued", lyrics_progress=0)
+            song.update({kind: "queued", f"{kind}_progress": 0})
             self._save(song)
-        self.pending.put((song_id, "lyrics"))
+        self.pending.put((song_id, kind))
         return True
 
     def adjust(self, song_id, first_beat, bar_scale):
@@ -211,7 +223,7 @@ class Library:
             if song["status"] in ("queued", "processing"):
                 song.update(status="error", error="前回の終了時に分割が中断されました")
             for key, value in (("beats", None), ("first_beat", None), ("bar_scale", 1), ("chords", None),
-                               ("lyrics", None), ("lyrics_progress", 0)):
+                               ("lyrics", None), ("lyrics_progress", 0), ("tab", None), ("tab_progress", 0)):
                 song.setdefault(key, value)
             self.songs[song["id"]] = song
             # 小節機能の追加前に分割した曲や、解析が中断された曲
@@ -222,10 +234,13 @@ class Library:
             elif song["beats"] == "done" and song["chords"] in (None, "queued"):
                 song["chords"] = None
                 self.analyze_chords(song["id"])
-            # 書き起こしが中断された曲は、続けて書き起こす
+            # 書き起こしや採譜が中断された曲は、続けて行う
             if song["lyrics"] in ("queued", "processing"):
                 song["lyrics"] = None
                 self.transcribe(song["id"])
+            if song["tab"] in ("queued", "processing"):
+                song["tab"] = None
+                self.transcribe_tab(song["id"])
 
     def _save(self, song):
         self._write(LIBRARY / song["id"] / "meta.json", song)
@@ -259,7 +274,10 @@ class Library:
                 self._run_analysis(song, "chords", folder / "stems", folder / "beats.json")
                 continue
             if job == "lyrics":
-                self._run_lyrics(song)
+                self._run_with_progress(song, "lyrics", folder / "stems" / "vocals.flac")
+                continue
+            if job == "tab":
+                self._run_with_progress(song, "tab", folder / "stems" / "guitar.flac")
                 continue
             error, stems = None, []
             try:
@@ -299,26 +317,26 @@ class Library:
                 song[kind] = "done" if ok else "error"
                 self._save(song)
 
-    def _run_lyrics(self, song):
-        folder = LIBRARY / song["id"]
-        output = folder / "lyrics.json"
+    def _run_with_progress(self, song, kind, source):
+        """{kind}.py を別プロセスで実行し、進捗を song[f"{kind}_progress"] に、失敗の理由を song[f"{kind}_error"] に残す。"""
+        output = LIBRARY / song["id"] / f"{kind}.json"
         output.unlink(missing_ok=True)
         log, code = [], None
         try:
             with self.lock:
                 if song["id"] in self.songs:
-                    song["lyrics"] = "processing"
+                    song[kind] = "processing"
                     self.process = subprocess.Popen(
-                        [sys.executable, str(Path(__file__).with_name("lyrics.py")),
-                         str(folder / "stems" / "vocals.flac"), str(output)],
+                        [sys.executable, str(Path(__file__).with_name(f"{kind}.py")), str(source), str(output)],
                         env={**os.environ, "PYTHONUNBUFFERED": "1"},
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
             if self.process:
-                for text in self.process.stdout:
-                    if match := LYRICS_PROGRESS.match(text.strip()):
-                        song["lyrics_progress"] = int(match[1])
-                    elif text.strip():
-                        log = (log + [text.strip()])[-20:]
+                with self.process.stdout as lines:
+                    for text in lines:
+                        if match := PROGRESS.match(text.strip()):
+                            song[f"{kind}_progress"] = int(match[1])
+                        elif text.strip():
+                            log = (log + [text.strip()])[-20:]
                 code = self.process.wait()
         except OSError as e:
             log.append(str(e))
@@ -326,8 +344,8 @@ class Library:
             self.process = self.running_id = None
             if song["id"] in self.songs:
                 ok = code == 0 and output.exists()
-                song.update(lyrics="done" if ok else "error", lyrics_progress=100 if ok else 0,
-                            lyrics_error=None if ok else (log[-1] if log else f"終了コード {code}"))
+                song.update({kind: "done" if ok else "error", f"{kind}_progress": 100 if ok else 0,
+                             f"{kind}_error": None if ok else (log[-1] if log else f"終了コード {code}")})
                 self._save(song)
 
     def _separate(self, song):

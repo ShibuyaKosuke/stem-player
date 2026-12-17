@@ -25,13 +25,13 @@ jobs:
       - run: node --test tests/*.test.mjs
 
   python:
-    name: コードの推定とジョブ
+    name: コード・タブ譜の推定とジョブ
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      # テストで使うのはこの2つだけ。torchなど数GBの依存は入れない（バージョンはuv.lockに合わせる）
+      # テストで使うのはこの3つだけ。torchなど数GBの依存は入れない（バージョンはuv.lockに合わせる）
       - run: >
-          uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0
+          uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with onnxruntime==1.32.0
           python -m unittest discover -v tests

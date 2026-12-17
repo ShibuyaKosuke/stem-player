@@ -27,6 +27,8 @@
       <h1 id="title"></h1>
       <button id="transcribe" hidden title="ボーカルのステムから、Whisperで歌詞を書き起こします（Mac内で処理）">歌詞を書き起こす</button>
       <button id="lyrics-toggle" hidden title="歌詞の欄の表示 / 非表示を切り替えます">歌詞を隠す</button>
+      <button id="tab-start" hidden title="ギターのステムから音を聞き取って、タブ譜を自動で作ります（Mac内で処理）">タブ譜を起こす</button>
+      <button id="tab-toggle" hidden title="タブ譜の欄の表示 / 非表示を切り替えます">タブ譜を隠す</button>
       <button id="reveal">Finderで表示</button>
       <button id="delete">削除</button>
     </header>
@@ -58,6 +60,15 @@
       <span id="lyrics-note"></span>
       <button id="lyrics-all">歌詞の全文</button>
       <button id="lyrics-retry" hidden>もう一度書き起こす</button>
+    </div>
+    <div id="tab" hidden>
+      <canvas id="tab-staff" hidden title="クリックでその位置へ移動" aria-hidden="true"></canvas>
+      <ol id="tab-notes" class="sr-only" aria-label="表示中のタブ譜の音"></ol>
+      <div id="tab-side">
+        <span id="tab-note"></span>
+        <button id="tab-retry" hidden>もう一度採譜する</button>
+        <button id="tab-redo" hidden title="タブ譜を捨てて、もう一度採譜します">採譜し直す</button>
+      </div>
     </div>
     <div id="lanes"><div id="playhead"></div><div id="region" hidden></div></div>
     <footer>
