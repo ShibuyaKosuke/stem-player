@@ -560,7 +560,8 @@ async function syncTab() {
   const instrument = available.includes(tab.instrument) ? tab.instrument : available[0];
   const { field, path, label } = TAB_KINDS[instrument];
   const state = song[field] ?? null;
-  if (state !== 'done') delete tab.loaded[instrument];
+  // 採譜し直している楽器は、表示していなくても古い結果を捨てる（戻ったときに読み込み直す）
+  for (const [i, { field: f }] of Object.entries(TAB_KINDS)) if (song[f] !== 'done') delete tab.loaded[i];
   const data = tab.loaded[instrument] ?? null;
   if (tab.data !== data) { tab.data = data; tab.page = null; }
   const open = tab.open ?? available.some(i => song[TAB_KINDS[i].field] != null);
@@ -593,6 +594,7 @@ async function syncTab() {
 
 function chooseTab(instrument) {
   tab.instrument = instrument;
+  tab.page = null; // 読み上げ用の一覧を作り直させる
   $('tab-notes').replaceChildren();
   syncTab();
 }
