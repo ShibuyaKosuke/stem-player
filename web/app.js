@@ -412,7 +412,6 @@ function showLyrics() {
 }
 
 /* 歌詞を直す。全体を下書き（lyrics.draft）にコピーして直し、保存で丸ごと送る。 */
-const clockTenth = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 
 function editLyrics(focus = null) {
   lyrics.draft = lyrics.data.lines.map(l => ({ ...l }));
