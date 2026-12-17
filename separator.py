@@ -59,6 +59,50 @@ class Library:
             song = self.songs.get(song_id)
             return LIBRARY / song_id / "lyrics.json" if song and song["lyrics"] == "done" else None
 
+    def lyrics(self, song_id):
+        """歌詞。手で直していれば直したものを返す（editedがTrue）。"""
+        with self.lock:
+            path = self.lyrics_path(song_id)
+            if not path or not path.exists():
+                return None
+            edits = path.with_name("lyrics_edits.json")
+            data = json.loads(path.read_text())
+            if edits.exists():
+                data["lines"] = json.loads(edits.read_text())
+            data["edited"] = edits.exists()
+            return data
+
+    def edit_lyrics(self, song_id, lines):
+        """手で直した歌詞の全体を保存する。各行は { start, end, text }（秒）。"""
+        if not isinstance(lines, list) or len(lines) > 5000:
+            raise ValueError("歌詞の値が正しくありません")
+        clean = []
+        for line in lines:
+            try:
+                start, end, text = float(line["start"]), float(line["end"]), str(line["text"]).strip()
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("歌詞の値が正しくありません")
+            if not (0 <= start <= end < 1e6) or len(text) > 1000:
+                raise ValueError("歌詞の値が正しくありません")
+            if text:
+                clean.append({"start": round(start, 2), "end": round(end, 2), "text": text})
+        clean.sort(key=lambda l: l["start"])
+        with self.lock:
+            path = self.lyrics_path(song_id)
+            if not path:
+                return False
+            self._write(path.with_name("lyrics_edits.json"), clean)
+        return True
+
+    def reset_lyrics(self, song_id):
+        """手で直した歌詞を捨て、書き起こした結果に戻す。"""
+        with self.lock:
+            path = self.lyrics_path(song_id)
+            if not path:
+                return False
+            path.with_name("lyrics_edits.json").unlink(missing_ok=True)
+        return True
+
     def tab_path(self, song_id):
         with self.lock:
             song = self.songs.get(song_id)
@@ -344,6 +388,8 @@ class Library:
             self.process = self.running_id = None
             if song["id"] in self.songs:
                 ok = code == 0 and output.exists()
+                if ok:  # 書き起こし直したら、前の結果に対する手直しは捨てる
+                    output.with_name(f"{kind}_edits.json").unlink(missing_ok=True)
                 song.update({kind: "done" if ok else "error", f"{kind}_progress": 100 if ok else 0,
                              f"{kind}_error": None if ok else (log[-1] if log else f"終了コード {code}")})
                 self._save(song)

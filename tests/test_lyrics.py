@@ -72,6 +72,49 @@ class LyricsTest(unittest.TestCase):
         self.assertTrue(lib.transcribe(SONG_ID), "書き起こし直せる")
         self.assertEqual(self.wait(lib)["lyrics"], "done")
 
+    def test_edit(self):
+        make_song(self.library)
+        lib = separator.Library()
+        self.assertFalse(lib.edit_lyrics(SONG_ID, []), "書き起こす前は直せない")
+        lib.transcribe(SONG_ID)
+        self.wait(lib)
+        self.assertFalse(lib.lyrics(SONG_ID)["edited"])
+        lines = [{"start": 4, "end": 6.5, "text": " 二行目を直した "}, {"start": 1, "end": 3, "text": "一行目"},
+                 {"start": 9, "end": 10, "text": "   "}]
+        self.assertTrue(lib.edit_lyrics(SONG_ID, lines))
+        data = lib.lyrics(SONG_ID)
+        self.assertTrue(data["edited"])
+        self.assertEqual(data["language"], "ja")
+        self.assertEqual(data["lines"], [{"start": 1.0, "end": 3.0, "text": "一行目"},
+                                         {"start": 4.0, "end": 6.5, "text": "二行目を直した"}],
+                         "時刻の順に並べ、前後の空白を除き、空の行は捨てる")
+        self.assertEqual(json.loads(lib.lyrics_path(SONG_ID).read_text())["lines"][0]["text"], "一行目の歌詞です",
+                         "書き起こした結果はそのまま残す")
+        self.assertTrue(lib.reset_lyrics(SONG_ID))
+        self.assertFalse(lib.lyrics(SONG_ID)["edited"])
+        self.assertEqual(len(lib.lyrics(SONG_ID)["lines"]), 3)
+
+    def test_edit_rejects_bad_values(self):
+        make_song(self.library)
+        lib = separator.Library()
+        lib.transcribe(SONG_ID)
+        self.wait(lib)
+        for lines in (None, [{"start": 1}], [{"start": 5, "end": 2, "text": "a"}], [{"start": -1, "end": 2, "text": "a"}],
+                      [{"start": "x", "end": 2, "text": "a"}], [{"start": 0, "end": 1, "text": "あ" * 1001}]):
+            with self.assertRaises(ValueError, msg=lines):
+                lib.edit_lyrics(SONG_ID, lines)
+        self.assertFalse(lib.lyrics(SONG_ID)["edited"])
+
+    def test_transcribe_again_drops_edits(self):
+        make_song(self.library)
+        lib = separator.Library()
+        lib.transcribe(SONG_ID)
+        self.wait(lib)
+        lib.edit_lyrics(SONG_ID, [{"start": 1, "end": 2, "text": "直した"}])
+        lib.transcribe(SONG_ID)
+        self.wait(lib)
+        self.assertFalse(lib.lyrics(SONG_ID)["edited"], "書き起こし直したら、前の結果への手直しは捨てる")
+
     def test_failure(self):
         make_song(self.library)
         os.environ["FAKE_WHISPER_FAIL"] = "1"

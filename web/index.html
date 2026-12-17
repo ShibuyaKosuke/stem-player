@@ -54,8 +54,8 @@
     </div>
     <div id="lyrics" hidden>
       <div id="lyrics-lines">
-        <button id="lyric-now" class="line" title="クリックでこの行の頭へ移動"></button>
-        <button id="lyric-next" class="line" title="クリックでこの行の頭へ移動"></button>
+        <button id="lyric-now" class="line" title="クリックでこの行の頭へ移動、ダブルクリックで直す"></button>
+        <button id="lyric-next" class="line" title="クリックでこの行の頭へ移動、ダブルクリックで直す"></button>
       </div>
       <span id="lyrics-note"></span>
       <button id="lyrics-all">歌詞の全文</button>
@@ -97,11 +97,23 @@
 <dialog id="lyrics-dialog" aria-labelledby="lyrics-dialog-title">
   <header>
     <h2 id="lyrics-dialog-title">歌詞</h2>
-    <button id="lyrics-redo" title="書き起こした歌詞を捨てて、もう一度書き起こします">書き起こし直す</button>
-    <button id="lyrics-close" class="primary">閉じる</button>
+    <span class="view">
+      <button id="lyrics-edit" title="歌詞の文字や、行の始まる位置を直します">歌詞を直す</button>
+      <button id="lyrics-redo" title="書き起こした歌詞を捨てて、もう一度書き起こします">書き起こし直す</button>
+      <button id="lyrics-close" class="primary">閉じる</button>
+    </span>
   </header>
-  <p class="hint">Whisperによる自動の書き起こしです。行をクリックするとその位置へ移動します。</p>
-  <ol id="lyrics-list"></ol>
+  <p class="hint view" id="lyrics-hint"></p>
+  <p class="hint editing">⏱ で行の始まりを再生位置に合わせます。時刻をクリックするとその位置から聞けます。文字を空にした行は消えます。</p>
+  <ol id="lyrics-list" class="view"></ol>
+  <ol id="lyrics-editor" class="editing" aria-label="歌詞の各行"></ol>
+  <footer class="editing">
+    <button id="lyrics-add" title="再生位置から始まる行を追加します">再生位置に行を追加</button>
+    <button id="lyrics-revert" title="手で直したところをすべて取り消して、書き起こした結果に戻します">書き起こした結果に戻す</button>
+    <span id="lyrics-error" role="alert"></span>
+    <button id="lyrics-cancel">キャンセル</button>
+    <button id="lyrics-save" class="primary">保存</button>
+  </footer>
 </dialog>
 <dialog id="chord-dialog" aria-labelledby="chord-dialog-title">
   <form id="chord-form">

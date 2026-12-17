@@ -117,6 +117,17 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #lyrics-dialog[open] { display:flex; flex-direction:column; }
 #lyrics-dialog h2 { font-size:15px; margin:0; flex:1; }
 #lyrics-dialog .hint { margin:0; padding:0 20px 8px; color:var(--dim); font-size:12px; }
+#lyrics-dialog:not(.is-editing) .editing, #lyrics-dialog.is-editing .view { display:none; }
+#lyrics-dialog.is-editing { width:min(720px, 94vw); }
+#lyrics-editor { list-style:none; margin:0; padding:0 12px 8px; overflow-y:auto; display:grid; gap:2px; }
+#lyrics-editor li { display:grid; grid-template-columns:62px 30px 1fr 30px; gap:6px; align-items:center; padding:2px 8px; border-radius:6px; }
+#lyrics-editor li[aria-current=true] { background:#333a42; }
+#lyrics-editor button { padding:3px 0; font-size:12px; }
+#lyrics-editor .time { background:none; border:0; color:var(--dim); font-variant-numeric:tabular-nums; text-align:left; padding-left:2px; }
+#lyrics-editor .time:hover { color:var(--accent); }
+#lyrics-editor input { font:inherit; padding:5px 8px; min-width:0; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; }
+#lyrics-dialog footer { display:flex; align-items:center; gap:8px; padding:10px 20px 16px; border-top:1px solid var(--line); }
+#lyrics-error { flex:1; color:#ff9a8c; font-size:12px; }
 #lyrics-list { list-style:none; margin:0; padding:0 12px 16px; overflow-y:auto; }
 #lyrics-list button { display:grid; grid-template-columns:44px 1fr; gap:8px; width:100%; text-align:left; background:none; border:0; padding:5px 8px; user-select:text; -webkit-user-select:text; }
 #lyrics-list button:hover { background:#272c32; }

@@ -364,7 +364,7 @@ async function saveChord(mode) {
 }
 
 /* ---------- 歌詞 ---------- */
-const lyrics = { songId: null, data: null, shown: null, hidden: false }; // hiddenは曲を切り替えても引き継ぐ
+const lyrics = { songId: null, data: null, shown: null, hidden: false, draft: null }; // hiddenは曲を切り替えても引き継ぐ。draftは直している途中の行
 
 /** 再生位置の行（歌い始めた最後の行）の番号。まだ1行目より前なら-1。 */
 const lyricIndex = t => lyrics.data ? lyrics.data.lines.findLastIndex(l => l.start <= t + 0.1) : -1;
@@ -373,7 +373,7 @@ const lyricIndex = t => lyrics.data ? lyrics.data.lines.findLastIndex(l => l.sta
 async function syncLyrics() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
-  if (lyrics.songId !== song.id) { lyrics.songId = song.id; lyrics.data = null; lyrics.shown = null; $('lyrics-dialog').close(); }
+  if (lyrics.songId !== song.id) { lyrics.songId = song.id; lyrics.data = null; lyrics.shown = null; lyrics.draft = null; $('lyrics-dialog').close(); }
   if (song.lyrics !== 'done') lyrics.data = null;
   const state = song.lyrics;
   $('transcribe').hidden = state != null || !song.stems.includes('vocals');
@@ -410,6 +410,109 @@ function showLyrics() {
   $('lyrics-list').querySelectorAll('button').forEach((b, k) => b.setAttribute('aria-current', k === i));
 }
 
+/* 歌詞を直す。全体を下書き（lyrics.draft）にコピーして直し、保存で丸ごと送る。 */
+const clockTenth = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+function editLyrics(focus = null) {
+  lyrics.draft = lyrics.data.lines.map(l => ({ ...l }));
+  lyrics.editing = { songId: lyrics.songId };
+  setText('lyrics-error', '');
+  $('lyrics-revert').hidden = !lyrics.data.edited;
+  $('lyrics-dialog').classList.add('is-editing');
+  if (!$('lyrics-dialog').open) $('lyrics-dialog').showModal();
+  renderLyricsEditor(focus ?? Math.max(0, lyricIndex(player.position)));
+}
+
+function renderLyricsEditor(focus = null) {
+  const now = lyrics.draft.findLastIndex(l => l.start <= player.position + 0.1);
+  $('lyrics-editor').replaceChildren(...lyrics.draft.map((line, k) => {
+    const li = document.createElement('li');
+    li.setAttribute('aria-current', k === now);
+    li.innerHTML = `<button class="time" title="この行の頭から再生"></button>
+      <button class="set" title="この行の始まりを、再生位置（${clockTenth(player.position)}）に合わせる" aria-label="始まりを再生位置に合わせる">⏱</button>
+      <input type="text" aria-label="${k + 1}行目の歌詞" spellcheck="false">
+      <button class="remove" title="この行を消す" aria-label="${k + 1}行目を消す">×</button>`;
+    const [time, set, input, remove] = li.children;
+    time.textContent = clockTenth(line.start);
+    time.onclick = () => player.seek(line.start);
+    input.value = line.text;
+    input.oninput = () => { line.text = input.value; };
+    input.onkeydown = e => { // Enterで次の行へ
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      $('lyrics-editor').querySelectorAll('input')[k + 1]?.focus();
+    };
+    set.onclick = () => {
+      line.start = Math.round(player.position * 100) / 100;
+      if (line.end < line.start + 0.5) line.end = line.start + 2;
+      sortDraft(line);
+    };
+    remove.onclick = () => { lyrics.draft.splice(k, 1); renderLyricsEditor(Math.min(k, lyrics.draft.length - 1)); };
+    return li;
+  }));
+  if (focus != null && focus >= 0) {
+    const input = $('lyrics-editor').querySelectorAll('input')[focus];
+    input?.focus();
+    input?.scrollIntoView({ block: 'center' });
+  }
+}
+
+/** 始まりを変えた行を、時刻の順に並べ直して表示し直す。 */
+function sortDraft(line) {
+  lyrics.draft.sort((a, b) => a.start - b.start);
+  renderLyricsEditor(lyrics.draft.indexOf(line));
+}
+
+function addLyricLine() {
+  const start = Math.round(player.position * 100) / 100;
+  const next = lyrics.draft.find(l => l.start > start);
+  const line = { start, end: next ? Math.max(start + 0.5, next.start) : start + 3, text: '' };
+  lyrics.draft.push(line);
+  sortDraft(line);
+}
+
+function stopEditingLyrics() {
+  lyrics.draft = lyrics.editing = null;
+  $('lyrics-dialog').classList.remove('is-editing');
+}
+
+async function saveLyrics() {
+  const { songId } = lyrics.editing;
+  try {
+    await api(`/${songId}/lyrics`, { method: 'POST', body: JSON.stringify({ lines: lyrics.draft }) });
+  } catch (e) { setText('lyrics-error', e.message); return; }
+  stopEditingLyrics();
+  await reloadLyrics(songId);
+}
+
+async function revertLyrics() {
+  if (!confirm('手で直したところをすべて取り消して、書き起こした結果に戻しますか？')) return;
+  const { songId } = lyrics.editing;
+  try { await post(songId, 'reset-lyrics'); } catch (e) { setText('lyrics-error', e.message); return; }
+  stopEditingLyrics();
+  await reloadLyrics(songId);
+}
+
+async function reloadLyrics(songId) {
+  try {
+    const data = await api(`/${songId}/lyrics`);
+    if (lyrics.songId !== songId) return;
+    lyrics.data = data;
+    lyrics.shown = null;
+    if ($('lyrics-dialog').open) openLyrics();
+    syncLyrics();
+  } catch (e) { alert(e.message); }
+}
+
+/** 直している途中なら、捨ててよいか確かめる。 */
+function leaveLyricsEditor() {
+  if (!lyrics.draft) return true;
+  const changed = JSON.stringify(lyrics.draft) !== JSON.stringify(lyrics.data.lines);
+  if (changed && !confirm('直した歌詞を保存せずに閉じますか？')) return false;
+  stopEditingLyrics();
+  return true;
+}
+
 function openLyrics() {
   $('lyrics-list').replaceChildren(...lyrics.data.lines.map(line => {
     const li = document.createElement('li'), button = document.createElement('button');
@@ -422,12 +525,14 @@ function openLyrics() {
     return li;
   }));
   lyrics.shown = null;
-  $('lyrics-dialog').showModal();
+  setText('lyrics-hint', `${lyrics.data.edited ? '手で直した歌詞です。' : 'Whisperによる自動の書き起こしです。'}行をクリックするとその位置へ移動します。`);
+  if (!$('lyrics-dialog').open) $('lyrics-dialog').showModal();
   showLyrics();
   $('lyrics-list').querySelector('[aria-current=true]')?.scrollIntoView({ block: 'center' });
 }
 
 async function transcribe() {
+  if (lyrics.data?.edited && !confirm('書き起こし直すと、手で直した歌詞は消えます。よろしいですか？')) return;
   lyrics.hidden = false; // 進み具合が見えるようにする
   try { await post(selected, 'transcribe'); } catch (e) { alert(e.message); }
   await refresh();
@@ -905,13 +1010,23 @@ $('transcribe').onclick = transcribe;
 $('lyrics-toggle').onclick = () => { lyrics.hidden = !lyrics.hidden; syncLyrics(); };
 $('lyrics-retry').onclick = transcribe;
 $('lyrics-redo').onclick = () => { $('lyrics-dialog').close(); transcribe(); };
+$('lyrics-edit').onclick = () => editLyrics();
+$('lyrics-add').onclick = addLyricLine;
+$('lyrics-save').onclick = saveLyrics;
+$('lyrics-revert').onclick = revertLyrics;
+$('lyrics-cancel').onclick = () => { if (leaveLyricsEditor()) $('lyrics-dialog').close(); };
+// Escキーで閉じるときも、直している途中なら確かめる
+$('lyrics-dialog').oncancel = e => { if (!leaveLyricsEditor()) e.preventDefault(); };
 $('lyrics-all').onclick = openLyrics;
 $('lyrics-close').onclick = () => $('lyrics-dialog').close();
 for (const id of ['lyric-now', 'lyric-next']) {
+  const index = () => lyricIndex(player.position) + (id === 'lyric-next');
   $(id).onclick = () => {
-    const line = lyrics.data?.lines[lyricIndex(player.position) + (id === 'lyric-next')];
+    const line = lyrics.data?.lines[index()];
     if (line) player.seek(line.start);
   };
+  // ダブルクリックの前の2回のクリックで、その行の頭へ移動している
+  $(id).ondblclick = () => { if (lyrics.data) { const k = lyricIndex(player.position); openLyrics(); editLyrics(k); } };
 }
 $('tab-start').onclick = startTab;
 $('tab-retry').onclick = startTab;
@@ -928,7 +1043,8 @@ $('file').onchange = e => { const files = [...e.target.files]; e.target.value = 
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
-  if ($('lyrics-dialog').open && e.code !== 'Space') return; // 矢印キーなどは一覧のスクロールに使う
+  // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
+  if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
   const slider = e.target.type === 'range';
   if (e.code === 'Space') player.toggle();
   else if (e.key === 'ArrowLeft' && !slider) e.shiftKey ? player.seek(player.position - 5) : moveBar(-1);
