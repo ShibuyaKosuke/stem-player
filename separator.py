@@ -7,19 +7,109 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
 from pathlib import Path
 
-LIBRARY = Path(os.environ.get("STEM_PLAYER_LIBRARY", Path.home() / "Music" / "Stem Player"))
+WINDOWS = sys.platform == "win32"
+DEFAULT_LIBRARY = Path.home() / "Music" / "Stem Player"
+
+
+# ---- このパソコンの設定（ライブラリの場所と、パソコンを見分けるID） ----
+# ライブラリを同期フォルダに置くと他のパソコンと共有されるので、設定はライブラリの外（パソコンごと）に置く
+def settings_path():
+    if os.environ.get("STEM_PLAYER_SETTINGS"):
+        return Path(os.environ["STEM_PLAYER_SETTINGS"])
+    if WINDOWS:
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "Stem Player" / "settings.json"
+
+
+def load_settings():
+    try:
+        data = json.loads(settings_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**changes):
+    data = {**load_settings(), **changes}
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def library_location():
+    """ライブラリの場所。環境変数 STEM_PLAYER_LIBRARY、設定、既定（ミュージックの中）の順。"""
+    if os.environ.get("STEM_PLAYER_LIBRARY"):
+        return Path(os.environ["STEM_PLAYER_LIBRARY"])
+    saved = load_settings().get("library")
+    return Path(saved) if saved else DEFAULT_LIBRARY
+
+
+def this_device():
+    """このパソコンのID。同じライブラリを複数のパソコンで使うとき、どのパソコンが処理しているかを見分ける。"""
+    settings = load_settings()
+    if not settings.get("device"):
+        settings["device"] = uuid.uuid4().hex[:12]
+        try:
+            save_settings(device=settings["device"])
+        except OSError:
+            pass  # 保存できなくても、起動している間は同じIDを使う
+    return settings["device"]
+
+
+def cloud_folders():
+    """このパソコンにある同期フォルダ（iCloud Drive・Dropbox・OneDrive・Google Drive）。[{ name, path }]"""
+    home, found = Path.home(), []
+
+    def add(name, folder):
+        folder = Path(folder)
+        if folder.is_dir() and all(Path(f["root"]) != folder for f in found):
+            found.append({"name": name, "root": str(folder), "path": str(folder / "Stem Player")})
+
+    def drive_root(folder):  # Google Drive は「マイドライブ」の中に置く
+        return next((folder / n for n in ("My Drive", "マイドライブ") if (folder / n).is_dir()), folder)
+
+    if sys.platform == "darwin":
+        add("iCloud Drive", home / "Library" / "Mobile Documents" / "com~apple~CloudDocs")
+        storage = home / "Library" / "CloudStorage"
+        for folder in sorted(storage.glob("*")) if storage.is_dir() else []:
+            for prefix, name in (("Dropbox", "Dropbox"), ("OneDrive", "OneDrive"), ("GoogleDrive", "Google Drive")):
+                if folder.name.startswith(prefix):
+                    add(name, drive_root(folder) if prefix == "GoogleDrive" else folder)
+    if WINDOWS:
+        add("iCloud Drive", home / "iCloudDrive")
+        for key in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+            if os.environ.get(key):
+                add("OneDrive", os.environ[key])
+        for letter in "DEFGHIJKLMNOPQRSTUVWXYZ":
+            for name in ("My Drive", "マイドライブ"):
+                add("Google Drive", f"{letter}:\\{name}")
+    add("Dropbox", home / "Dropbox")
+    add("OneDrive", home / "OneDrive")
+    return [{"name": f["name"], "path": f["path"]} for f in found]
+
+
+LIBRARY = library_location()
+DEVICE = this_device()
+DEVICE_NAME = platform.node() or "このパソコン"
 
 # 値は順番に実行されるモデル数（進捗率の計算に使う）
 MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
 STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 PERCENT = re.compile(r"(\d+)%\|")
 PROGRESS = re.compile(r"^progress (\d+)$")
-WINDOWS = sys.platform == "win32"
+RESCAN_SECONDS = 3  # 他のパソコンでの変更を読み直す間隔
 
 
 def python():
@@ -90,6 +180,11 @@ class Library:
         self.songs = {}
         self.setlists = []  # [{ id, name, songs: [曲のid（並び順）] }]
         self.pending = queue.Queue()
+        self.queued = set()     # 順番待ちの曲（このパソコンの処理）
+        self.mtimes = {}        # meta.json の更新時刻。他のパソコンでの変更を見つけるのに使う
+        self.setlists_mtime = None
+        self.syncing = set()    # ステムがまだ同期されていない曲
+        self.scanned = 0
         self.process = None
         self.running_id = None
         self._load()
@@ -97,9 +192,17 @@ class Library:
 
     # ---- 参照 ----
     def list(self):
+        self.rescan()
         with self.lock:
-            return sorted((dict(s) for s in self.songs.values()),
+            return sorted(({**s, "syncing": s["id"] in self.syncing,
+                            "elsewhere": s.get("worker") not in (None, DEVICE)} for s in self.songs.values()),
                           key=lambda s: s["created"], reverse=True)
+
+    def settings(self):
+        """設定画面に出す内容。"""
+        return {"library": str(LIBRARY), "default": str(DEFAULT_LIBRARY), "clouds": cloud_folders(),
+                "device": DEVICE, "device_name": DEVICE_NAME, "songs": len(self.songs),
+                "fixed": bool(os.environ.get("STEM_PLAYER_LIBRARY"))}
 
     def list_setlists(self):
         with self.lock:
@@ -223,7 +326,7 @@ class Library:
         with self.lock:
             self.songs[song_id] = song
             self._save(song)
-        self.pending.put((song_id, "separate"))
+        self._enqueue(song_id, "separate")
         return dict(song)
 
     def retry(self, song_id):
@@ -233,7 +336,7 @@ class Library:
                 return False
             song.update(status="queued", progress=0, error=None)
             self._save(song)
-        self.pending.put((song_id, "separate"))
+        self._enqueue(song_id, "separate")
         return True
 
     def analyze(self, song_id):
@@ -244,7 +347,7 @@ class Library:
                 return False
             song["beats"] = "queued"
             self._save(song)
-        self.pending.put((song_id, "beats"))
+        self._enqueue(song_id, "beats")
         return True
 
     def analyze_chords(self, song_id):
@@ -255,7 +358,7 @@ class Library:
                 return False
             song["chords"] = "queued"
             self._save(song)
-        self.pending.put((song_id, "chords"))
+        self._enqueue(song_id, "chords")
         return True
 
     def edit_chords(self, song_id, first, last, chord=None, reset=False):
@@ -296,7 +399,7 @@ class Library:
                 return False
             song.update({kind: "queued", f"{kind}_progress": 0})
             self._save(song)
-        self.pending.put((song_id, kind))
+        self._enqueue(song_id, kind)
         return True
 
     def adjust(self, song_id, first_beat, bar_scale):
@@ -368,7 +471,12 @@ class Library:
         return name
 
     def _save_setlists(self):
-        self._write(LIBRARY / "setlists.json", self.setlists)
+        path = LIBRARY / "setlists.json"
+        self._write(path, self.setlists)
+        try:
+            self.setlists_mtime = path.stat().st_mtime
+        except OSError:
+            pass
 
     def delete(self, song_id):
         with self.lock:
@@ -395,48 +503,159 @@ class Library:
 
     # ---- 内部 ----
     def _load(self):
-        self._load_songs()
+        for meta in LIBRARY.glob("*/meta.json"):
+            if song := self._read_meta(meta):
+                self.songs[song["id"]] = song
+                self._resume(song)
+        self._load_setlists()
+        self._check_synced()
+        self.scanned = time.monotonic()
+
+    def _load_setlists(self):
+        path = LIBRARY / "setlists.json"
         try:
-            setlists = json.loads((LIBRARY / "setlists.json").read_text(encoding="utf-8"))
+            self.setlists_mtime = path.stat().st_mtime
+            setlists = json.loads(path.read_text(encoding="utf-8"))
             self.setlists = [{"id": str(s["id"]), "name": str(s["name"]),
                               "songs": [i for i in s["songs"] if i in self.songs]} for s in setlists]
         except (OSError, ValueError, KeyError, TypeError):
             self.setlists = []
 
-    def _load_songs(self):
-        for meta in LIBRARY.glob("*/meta.json"):
-            try:
-                song = json.loads(meta.read_text(encoding="utf-8"))
-                if song["id"] != meta.parent.name:
+    def _read_meta(self, meta):
+        try:
+            mtime = meta.stat().st_mtime
+            song = json.loads(meta.read_text(encoding="utf-8"))
+            if song["id"] != meta.parent.name:
+                return None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        for key, value in (("artist", ""), ("beats", None), ("first_beat", None), ("bar_scale", 1), ("chords", None),
+                           ("lyrics", None), ("lyrics_progress", 0), ("tab", None), ("tab_progress", 0),
+                           ("bass_tab", None), ("bass_tab_progress", 0)):
+            song.setdefault(key, value)
+        self.mtimes[song["id"]] = mtime
+        return song
+
+    def _resume(self, song):
+        """中断された処理を片付ける。ほかのパソコンが処理している曲には触らない（そのパソコンが続ける）。"""
+        if song.get("worker") not in (None, DEVICE):
+            return
+        if song["status"] in ("queued", "processing"):
+            song.update(status="error", error="前回の終了時に分割が中断されました")
+            self._save(song)
+            return
+        # 小節機能の追加前に分割した曲や、解析が中断された曲
+        if song["status"] == "done" and song["beats"] in (None, "queued"):
+            song["beats"] = None
+            self.analyze(song["id"])
+        # コード機能の追加前に解析した曲や、解析が中断された曲
+        elif song["beats"] == "done" and song["chords"] in (None, "queued"):
+            song["chords"] = None
+            self.analyze_chords(song["id"])
+        # 書き起こしや採譜が中断された曲は、続けて行う
+        if song["lyrics"] in ("queued", "processing"):
+            song["lyrics"] = None
+            self.transcribe(song["id"])
+        for instrument, kind in TABS.items():
+            if song[kind] in ("queued", "processing"):
+                song[kind] = None
+                self.transcribe_tab(song["id"], instrument)
+
+    def rescan(self, force=False):
+        """ほかのパソコンで追加・変更・削除された曲とセットリストを取り込む（同期フォルダで共有するとき）。"""
+        if not force and time.monotonic() - self.scanned < RESCAN_SECONDS:
+            return
+        with self.lock:
+            self.scanned = time.monotonic()
+            seen = set()
+            for meta in LIBRARY.glob("*/meta.json"):
+                song_id = meta.parent.name
+                seen.add(song_id)
+                try:
+                    changed = meta.stat().st_mtime != self.mtimes.get(song_id)
+                except OSError:
                     continue
-            except (ValueError, KeyError, TypeError):
-                continue
-            if song["status"] in ("queued", "processing"):
-                song.update(status="error", error="前回の終了時に分割が中断されました")
-            for key, value in (("artist", ""), ("beats", None), ("first_beat", None), ("bar_scale", 1), ("chords", None),
-                               ("lyrics", None), ("lyrics_progress", 0), ("tab", None), ("tab_progress", 0),
-                               ("bass_tab", None), ("bass_tab_progress", 0)):
-                song.setdefault(key, value)
-            self.songs[song["id"]] = song
-            # 小節機能の追加前に分割した曲や、解析が中断された曲
-            if song["status"] == "done" and song["beats"] in (None, "queued"):
-                song["beats"] = None
-                self.analyze(song["id"])
-            # コード機能の追加前に解析した曲や、解析が中断された曲
-            elif song["beats"] == "done" and song["chords"] in (None, "queued"):
-                song["chords"] = None
-                self.analyze_chords(song["id"])
-            # 書き起こしや採譜が中断された曲は、続けて行う
-            if song["lyrics"] in ("queued", "processing"):
-                song["lyrics"] = None
-                self.transcribe(song["id"])
-            for instrument, kind in TABS.items():
-                if song[kind] in ("queued", "processing"):
-                    song[kind] = None
-                    self.transcribe_tab(song["id"], instrument)
+                if not changed or self._busy(song_id):  # このパソコンが処理中の曲は、手元の状態を正とする
+                    continue
+                if song := self._read_meta(meta):
+                    new = song_id not in self.songs
+                    self.songs[song_id] = song
+                    if new:
+                        self._resume(song)
+            for song_id in [i for i in self.songs if i not in seen and not self._busy(i)]:
+                del self.songs[song_id]  # ほかのパソコンで削除された
+                self.mtimes.pop(song_id, None)
+            try:
+                setlists_changed = (LIBRARY / "setlists.json").stat().st_mtime != self.setlists_mtime
+            except OSError:
+                setlists_changed = bool(self.setlists)
+            if setlists_changed:
+                self._load_setlists()
+            self._check_synced()
+
+    def _check_synced(self):
+        """ステムのファイルがそろっていない曲（ほかのパソコンからの同期の途中）を調べる。"""
+        self.syncing = {s["id"] for s in self.songs.values() if s["status"] == "done"
+                        and not all((LIBRARY / s["id"] / "stems" / f"{stem}.flac").exists() for stem in s["stems"])}
+
+    def change_library(self, path, move=False):
+        """ライブラリの場所を変える。moveなら、今の曲とセットリストを新しい場所へ移す（新しい場所の曲とまとめる）。"""
+        global LIBRARY
+        target = Path(str(path)).expanduser()
+        if not str(path).strip() or not target.is_absolute():
+            raise ValueError("フォルダの場所を、/ やドライブ名から始まる形で指定してください")
+        with self.lock:
+            if self.running_id or self.queued:
+                raise ValueError("このパソコンで処理中の曲があるので、終わってから変えてください")
+            source = LIBRARY
+            if target.resolve() == source.resolve():
+                return {"library": str(target), "moved": 0}
+            if source.resolve() in target.resolve().parents:
+                raise ValueError("今のライブラリの中のフォルダは選べません")
+            target.mkdir(parents=True, exist_ok=True)
+            moved = 0
+            if move:
+                for song_id in list(self.songs):
+                    if (source / song_id).is_dir() and not (target / song_id).exists():
+                        shutil.move(str(source / song_id), str(target / song_id))
+                        moved += 1
+                # セットリストは、新しい場所にあるものに、まだないものを足す
+                try:
+                    there = json.loads((target / "setlists.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    there = []
+                ids = {s.get("id") for s in there if isinstance(s, dict)}
+                merged = there + [s for s in self.setlists if s["id"] not in ids]
+                self._write(target / "setlists.json", merged)
+                (source / "setlists.json").unlink(missing_ok=True)
+            save_settings(library=str(target))
+            LIBRARY = target
+            self.songs, self.setlists, self.mtimes, self.syncing = {}, [], {}, set()
+            self.setlists_mtime = None
+            self._load()
+        return {"library": str(target), "moved": moved}
+
+    def _enqueue(self, song_id, job):
+        """このパソコンの順番待ちに入れる。ほかのパソコンが同じ曲を重ねて処理しないよう、処理するパソコンを記録する。"""
+        with self.lock:
+            song = self.songs.get(song_id)
+            if song:
+                song.update(worker=DEVICE, worker_name=DEVICE_NAME)
+                self._save(song)
+            self.queued.add(song_id)
+        self.pending.put((song_id, job))
+
+    def _busy(self, song_id):
+        """このパソコンが処理中か、順番待ちにしている曲か。"""
+        return song_id == self.running_id or song_id in self.queued
 
     def _save(self, song):
-        self._write(LIBRARY / song["id"] / "meta.json", song)
+        meta = LIBRARY / song["id"] / "meta.json"
+        self._write(meta, song)
+        try:
+            self.mtimes[song["id"]] = meta.stat().st_mtime
+        except OSError:
+            pass
 
     def _write(self, path, data):
         tmp = path.with_suffix(".tmp")
@@ -452,6 +671,7 @@ class Library:
         while True:
             song_id, job = self.pending.get()
             with self.lock:
+                self.queued.discard(song_id)
                 song = self.songs.get(song_id)
                 if not song:
                     continue
@@ -545,8 +765,8 @@ class Library:
 
     def _separate(self, song):
         folder = LIBRARY / song["id"]
-        work = folder / "work"
-        shutil.rmtree(work, ignore_errors=True)
+        # 作業ファイルは同期フォルダに置くと途中のものまで同期されるので、パソコンの一時フォルダに置く
+        work = Path(tempfile.mkdtemp(prefix="stem-player-"))
         command = [
             "-m", "demucs", "-n", song["model"], "--flac",
             # 既定のrescaleはステムごとに音量を変え、元のバランスが崩れる
@@ -570,7 +790,7 @@ class Library:
             raise RuntimeError("分割に失敗しました: " + (lines[-1].strip() if lines else f"終了コード {code}"))
         stems_dir = folder / "stems"
         shutil.rmtree(stems_dir, ignore_errors=True)
-        (work / song["model"]).rename(stems_dir)
+        shutil.move(str(work / song["model"]), str(stems_dir))
         shutil.rmtree(work, ignore_errors=True)
         found = {p.stem for p in stems_dir.glob("*.flac")}
         if not found:

@@ -900,6 +900,69 @@ async function moveInSetlist(song, step) {
   }
 }
 
+/* ---------- ライブラリの場所（同期フォルダで他のパソコンと共有する） ---------- */
+let settingsInfo = null;
+
+async function showLibraryPlace() {
+  try { settingsInfo = await api('/settings', {}, '/api'); } catch { return; }
+  const cloud = settingsInfo.clouds.find(c => c.path === settingsInfo.library);
+  setText('library-name', cloud ? `ライブラリ: ${cloud.name}` : settingsInfo.library === settingsInfo.default ? 'ライブラリ: このパソコン' : 'ライブラリ: 指定したフォルダ');
+  $('library-name').title = settingsInfo.library;
+}
+
+async function openSettings() {
+  await showLibraryPlace();
+  if (!settingsInfo) return;
+  const info = settingsInfo;
+  setText('settings-library', info.library);
+  setText('settings-count', info.songs);
+  setText('settings-error', '');
+  $('settings-fixed').hidden = !info.fixed;
+  $('settings-choices').hidden = $('settings-apply').hidden = $('settings-default').hidden = info.fixed;
+  $('settings-choose').hidden = !info.can_choose;
+  $('settings-path').value = '';
+  const pick = path => {
+    $('settings-path').value = path;
+    $('settings-clouds').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.path === path));
+  };
+  $('settings-clouds').replaceChildren(...info.clouds.map(cloud => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `${cloud.name} に置く`;
+    button.title = cloud.path;
+    button.dataset.path = cloud.path;
+    button.setAttribute('aria-pressed', false);
+    button.onclick = () => pick(cloud.path);
+    return button;
+  }));
+  $('settings-path').oninput = () => pick($('settings-path').value);
+  $('settings-choose').onclick = async () => {
+    try { const { path } = await api('/settings/choose', { method: 'POST' }, '/api'); if (path) pick(path); } catch (e) { setText('settings-error', e.message); }
+  };
+  $('settings-dialog').showModal();
+}
+
+async function changeLibrary(path) {
+  path = path.trim();
+  if (!path) { setText('settings-error', '場所を選んでください'); return; }
+  const move = $('settings-move').checked && settingsInfo.songs > 0;
+  if (!confirm(move ? `ライブラリを「${path}」にして、今の${settingsInfo.songs}曲を移します。曲が多いと時間がかかります。よろしいですか？`
+    : `ライブラリを「${path}」にします。今の曲は元の場所に残ります。よろしいですか？`)) return;
+  setText('settings-error', move ? '移しています…（閉じずにお待ちください）' : '');
+  $('settings-apply').disabled = true;
+  try {
+    const result = await api('/settings/library', { method: 'POST', body: JSON.stringify({ path, move }) }, '/api');
+    $('settings-dialog').close();
+    selected = null;
+    library.setlist = '';
+    await refresh();
+    await loadSetlists();
+    await showLibraryPlace();
+    if (result.moved) alert(`${result.moved}曲を移しました。`);
+  } catch (e) { setText('settings-error', e.message); }
+  $('settings-apply').disabled = false;
+}
+
 /** 名前を入れる画面。fieldsは [{ label, value }]（1つか2つ）。保存なら値の配列、キャンセルならnullを返す。 */
 function askNames(title, fields, save) {
   const dialog = $('name-dialog');
@@ -1017,8 +1080,10 @@ function renderSongs() {
     const title = document.createElement('b'), note = document.createElement('small');
     title.textContent = song.title;
     button.title = song.artist ? `${song.title} / ${song.artist}` : song.title;
-    const state = { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%` : '分割の準備中…',
-      done: MODELS[song.model], error: '失敗' }[song.status];
+    const state = song.elsewhere && ['queued', 'processing'].includes(song.status) ? `${song.worker_name || '別のパソコン'}で分割中`
+      : song.syncing ? '同期を待っています'
+        : { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%` : '分割の準備中…',
+          done: MODELS[song.model], error: '失敗' }[song.status];
     note.textContent = song.artist ? `${song.artist} · ${state}` : state;
     note.className = song.status;
     button.dataset.song = song.id;
@@ -1065,14 +1130,18 @@ function say(text, ...actions) {
 function render() {
   renderSongs();
   const song = songs.find(s => s.id === selected);
-  const key = notice || !song ? notice + '|' : `${song.id}:${song.status}:${song.progress}`;
+  const key = notice || !song ? notice + '|' : `${song.id}:${song.status}:${song.progress}:${song.syncing}:${song.elsewhere}`;
   if (key === shown) return;
   shown = key;
   player.unload();
   $('mixer').hidden = true;
   if (notice) say(notice);
   else if (!song) say('曲を追加すると、楽器ごとに分割して再生できます。ウィンドウへのドロップでも追加できます。');
+  else if (song.status === 'done' && song.syncing) say('この曲は、ほかのパソコンからの同期が終わるのを待っています。同期が終わると開けます。');
   else if (song.status === 'done') load(song);
+  else if (song.elsewhere && ['queued', 'processing'].includes(song.status)) {
+    say(`「${song.title}」は、${song.worker_name || '別のパソコン'}で分割しています。終わると、同期されてここでも開けます。`);
+  }
   else if (song.status === 'error') say(song.error, ['もう一度分割する', () => act(song.id, 'retry')], ['削除', () => remove(song)]);
   else say(song.status === 'queued' ? '前の曲の分割が終わるのを待っています。'
     : song.progress ? `「${song.title}」を分割しています… ${song.progress}%`
@@ -1308,6 +1377,10 @@ $('tab-staff').onpointerdown = e => {
   const ratio = Math.max(0, Math.min(1, (e.clientX - box.left - left) / (box.width - left - 4)));
   player.seek(tab.page.start + ratio * (tab.page.end - tab.page.start));
 };
+$('settings').onclick = openSettings;
+$('settings-cancel').onclick = () => $('settings-dialog').close();
+$('settings-apply').onclick = () => changeLibrary($('settings-path').value);
+$('settings-default').onclick = () => changeLibrary(settingsInfo.default);
 $('rename').onclick = renameSong;
 $('song-setlists').onclick = openSongSetlists;
 $('name-cancel').onclick = () => $('name-dialog').close();
@@ -1323,7 +1396,7 @@ $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
-  if (e.target.closest('aside, #name-dialog, #setlists-dialog')) return; // 曲の一覧や名前・セットリストの画面の操作の邪魔をしない
+  if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
@@ -1340,7 +1413,7 @@ addEventListener('keydown', e => {
 // ボタンにフォーカスがあるとき、スペースのkeyupでclickも発火するのを防ぐ
 addEventListener('keyup', e => {
   if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open
-    && !e.target.closest('aside, #name-dialog, #setlists-dialog')) e.preventDefault();
+    && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog')) e.preventDefault();
 });
 
 addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });
@@ -1358,5 +1431,6 @@ new ResizeObserver(() => {
 
 refresh();
 loadSetlists();
+showLibraryPlace();
 setInterval(refresh, 1000);
 frame();

@@ -34,6 +34,10 @@
     </select>
   </div>
   <ul id="songs" aria-label="曲"></ul>
+  <div class="library-place">
+    <span id="library-name" title=""></span>
+    <button id="settings" title="ライブラリの場所（同期フォルダで他のパソコンと共有するなど）">設定</button>
+  </div>
 </aside>
 <main>
   <div id="message"></div>
@@ -179,6 +183,29 @@
     </form>
     <p id="setlists-error" role="alert"></p>
     <div class="actions"><button id="setlists-close" class="primary">閉じる</button></div>
+  </div>
+</dialog>
+<dialog id="settings-dialog" aria-labelledby="settings-dialog-title">
+  <div class="body">
+    <h2 id="settings-dialog-title">ライブラリの場所</h2>
+    <p>曲と、分割したステム・歌詞・タブ譜・セットリストを保存する場所です。iCloud Drive や Dropbox などの同期フォルダにすると、同じ同期フォルダを選んだ他のパソコン（Mac・Windows）でも同じ曲を使えます。</p>
+    <p class="now">今の場所: <code id="settings-library"></code></p>
+    <p id="settings-fixed" hidden>環境変数 STEM_PLAYER_LIBRARY で場所が決められているため、ここでは変えられません。</p>
+    <div id="settings-choices">
+      <div id="settings-clouds"></div>
+      <div class="row">
+        <input id="settings-path" type="text" placeholder="フォルダの場所（例: /Users/me/Dropbox/Stem Player）" aria-label="フォルダの場所" spellcheck="false" autocomplete="off">
+        <button id="settings-choose" type="button" hidden>選ぶ…</button>
+      </div>
+      <label class="move"><input id="settings-move" type="checkbox" checked> 今の曲（<span id="settings-count"></span>曲）とセットリストも、新しい場所へ移す</label>
+      <p class="hint">新しい場所にすでに曲があるとき（他のパソコンで先に同期フォルダを選んだときなど）は、その曲と一緒に使えます。同じ曲を2台のパソコンで同時に直すと、あとから保存した方が残ります。</p>
+    </div>
+    <p id="settings-error" role="alert"></p>
+    <div class="actions">
+      <button id="settings-default" type="button">元の場所に戻す</button>
+      <button id="settings-cancel" type="button">閉じる</button>
+      <button id="settings-apply" class="primary" type="button">この場所にする</button>
+    </div>
   </div>
 </dialog>
 <div id="drop" hidden>ここにドロップして追加</div>
