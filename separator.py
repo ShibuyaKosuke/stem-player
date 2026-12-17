@@ -18,6 +18,8 @@ MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
 STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 PERCENT = re.compile(r"(\d+)%\|")
 PROGRESS = re.compile(r"^progress (\d+)$")
+# 楽器ごとのタブ譜の項目名（曲の情報のキーと、結果のファイル名）。ギターは以前の版との互換のため "tab"
+TABS = {"guitar": "tab", "bass": "bass_tab"}
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
 
 
@@ -103,10 +105,11 @@ class Library:
             path.with_name("lyrics_edits.json").unlink(missing_ok=True)
         return True
 
-    def tab_path(self, song_id):
+    def tab_path(self, song_id, instrument="guitar"):
+        kind = TABS[instrument]
         with self.lock:
             song = self.songs.get(song_id)
-            return LIBRARY / song_id / "tab.json" if song and song["tab"] == "done" else None
+            return LIBRARY / song_id / f"{kind}.json" if song and song[kind] == "done" else None
 
     def chords(self, song_id):
         """拍ごとのコード。手で直した拍は、検出結果と置き換えて返す。"""
@@ -146,7 +149,8 @@ class Library:
                 "source": source.name, "created": time.time(), "stems": [],
                 "status": "queued", "progress": 0, "error": None,
                 "beats": None, "first_beat": None, "bar_scale": 1, "chords": None,
-                "lyrics": None, "lyrics_progress": 0, "tab": None, "tab_progress": 0}
+                "lyrics": None, "lyrics_progress": 0, "tab": None, "tab_progress": 0,
+                "bass_tab": None, "bass_tab_progress": 0}
         with self.lock:
             self.songs[song_id] = song
             self._save(song)
@@ -211,9 +215,9 @@ class Library:
         """ボーカルのステムから歌詞を書き起こす予約をする。"""
         return self._reserve(song_id, "lyrics", "vocals")
 
-    def transcribe_tab(self, song_id):
-        """ギターのステムからタブ譜を採譜する予約をする。"""
-        return self._reserve(song_id, "tab", "guitar")
+    def transcribe_tab(self, song_id, instrument="guitar"):
+        """ギターかベースのステムからタブ譜を採譜する予約をする。"""
+        return self._reserve(song_id, TABS[instrument], instrument)
 
     def _reserve(self, song_id, kind, stem):
         with self.lock:
@@ -267,7 +271,8 @@ class Library:
             if song["status"] in ("queued", "processing"):
                 song.update(status="error", error="前回の終了時に分割が中断されました")
             for key, value in (("beats", None), ("first_beat", None), ("bar_scale", 1), ("chords", None),
-                               ("lyrics", None), ("lyrics_progress", 0), ("tab", None), ("tab_progress", 0)):
+                               ("lyrics", None), ("lyrics_progress", 0), ("tab", None), ("tab_progress", 0),
+                               ("bass_tab", None), ("bass_tab_progress", 0)):
                 song.setdefault(key, value)
             self.songs[song["id"]] = song
             # 小節機能の追加前に分割した曲や、解析が中断された曲
@@ -282,9 +287,10 @@ class Library:
             if song["lyrics"] in ("queued", "processing"):
                 song["lyrics"] = None
                 self.transcribe(song["id"])
-            if song["tab"] in ("queued", "processing"):
-                song["tab"] = None
-                self.transcribe_tab(song["id"])
+            for instrument, kind in TABS.items():
+                if song[kind] in ("queued", "processing"):
+                    song[kind] = None
+                    self.transcribe_tab(song["id"], instrument)
 
     def _save(self, song):
         self._write(LIBRARY / song["id"] / "meta.json", song)
@@ -320,8 +326,9 @@ class Library:
             if job == "lyrics":
                 self._run_with_progress(song, "lyrics", folder / "stems" / "vocals.flac")
                 continue
-            if job == "tab":
-                self._run_with_progress(song, "tab", folder / "stems" / "guitar.flac")
+            if job in TABS.values():
+                instrument = next(i for i, k in TABS.items() if k == job)
+                self._run_with_progress(song, job, folder / "stems" / f"{instrument}.flac", "tab", instrument)
                 continue
             error, stems = None, []
             try:
@@ -361,8 +368,9 @@ class Library:
                 song[kind] = "done" if ok else "error"
                 self._save(song)
 
-    def _run_with_progress(self, song, kind, source):
-        """{kind}.py を別プロセスで実行し、進捗を song[f"{kind}_progress"] に、失敗の理由を song[f"{kind}_error"] に残す。"""
+    def _run_with_progress(self, song, kind, source, script=None, *options):
+        """{script}.py（省略時は{kind}.py）を別プロセスで実行し、結果を {kind}.json に書き出させる。
+        進捗を song[f"{kind}_progress"] に、失敗の理由を song[f"{kind}_error"] に残す。"""
         output = LIBRARY / song["id"] / f"{kind}.json"
         output.unlink(missing_ok=True)
         log, code = [], None
@@ -371,7 +379,8 @@ class Library:
                 if song["id"] in self.songs:
                     song[kind] = "processing"
                     self.process = subprocess.Popen(
-                        [sys.executable, str(Path(__file__).with_name(f"{kind}.py")), str(source), str(output)],
+                        [sys.executable, str(Path(__file__).with_name(f"{script or kind}.py")), str(source), str(output),
+                         *options],
                         env={**os.environ, "PYTHONUNBUFFERED": "1"},
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
             if self.process:

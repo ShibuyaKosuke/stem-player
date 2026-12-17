@@ -94,6 +94,38 @@ class FretTest(unittest.TestCase):
         self.assertEqual([n["string"] for n in result], sorted([n["string"] for n in result], reverse=True))
 
 
+class BassTest(unittest.TestCase):
+    bass = tab.INSTRUMENTS["bass"]
+
+    def shapes(self, notes):
+        return [(n["pitch"], n["string"], n["fret"]) for n in tab.fret(notes, self.bass)]
+
+    def test_open_strings(self):
+        # 4弦がE1、1弦がG2
+        self.assertEqual(self.shapes([note(0, 28), note(1, 33), note(2, 38), note(3, 43)]),
+                         [(28, 4, 0), (33, 3, 0), (38, 2, 0), (43, 1, 0)])
+
+    def test_one_note_at_a_time(self):
+        self.assertEqual(self.shapes([note(0, 28, 0.6), note(0.01, 40, 0.9)]), [(40, 2, 2)])
+
+    def test_range(self):
+        # 4弦の開放（E1）より低い音と、1弦20フレット（D♯4）より高い音は載せない
+        self.assertEqual(self.shapes([note(0, 27), note(1, 64)]), [])
+
+    def test_overtones_are_dropped(self):
+        # A1が鳴っている間に出た、1オクターブ上・1オクターブと5度上・2オクターブ上の音は倍音とみなす
+        root = {"start": 0, "end": 1.0, "pitch": 33, "amplitude": 0.6}
+        notes = [root] + [{"start": 0.01, "end": 0.5, "pitch": 33 + k, "amplitude": 0.9} for k in (12, 19, 24)]
+        self.assertEqual(tab.without_overtones(notes), [root])
+        later = {"start": 1.2, "end": 1.6, "pitch": 45, "amplitude": 0.9}  # 鳴り終わったあとは別の音
+        self.assertEqual(tab.without_overtones([root, later]), [root, later])
+
+    def test_new_note_wins_over_ringing_one(self):
+        # 前の音（E1）の鳴り残りと新しい音（A1）が同時に検出されたら、新しい音を選ぶ
+        notes = [note(0, 28), note(0.5, 28, 0.9), note(0.51, 33, 0.7)]
+        self.assertEqual([n["pitch"] for n in tab.monophonic(notes)], [28, 33])
+
+
 class DecodeTest(unittest.TestCase):
     def test_notes_from_activations(self):
         frames = 200
@@ -130,7 +162,7 @@ class TranscribeTest(unittest.TestCase):
     def test_phrase(self):
         audio = phrase([(0.5, [64]), (1.2, [67]), (1.9, [69]), (2.8, [43, 47, 50, 55, 59, 67])], 5)
         result = tab.transcribe(tab.resample(audio, RATE))
-        self.assertEqual(result["tuning"], [40, 45, 50, 55, 59, 64])
+        self.assertEqual((result["instrument"], result["tuning"]), ("guitar", [40, 45, 50, 55, 59, 64]))
         found = {(round(n["start"], 1), n["pitch"]) for n in result["notes"]}
         for expected in [(0.5, 64), (1.2, 67), (1.9, 69), (2.8, 43), (2.8, 47), (2.8, 55)]:
             self.assertIn(expected, found)
@@ -138,6 +170,15 @@ class TranscribeTest(unittest.TestCase):
             self.assertEqual(n["pitch"], tab.TUNING[6 - n["string"]] + n["fret"])
             self.assertLess(n["start"], n["end"])
 
+
+    def test_bass_line(self):
+        audio = phrase([(0.5, [28]), (1.2, [31]), (1.9, [33]), (2.6, [38]), (3.3, [40])], 5)
+        result = tab.transcribe(tab.resample(audio, RATE), name="bass")
+        self.assertEqual((result["instrument"], result["tuning"]), ("bass", [28, 33, 38, 43]))
+        found = [(round(n["start"], 1), n["pitch"], n["string"], n["fret"]) for n in result["notes"]]
+        for expected in [(0.5, 28, 4, 0), (1.2, 31, 4, 3), (1.9, 33, 3, 0), (2.6, 38, 2, 0), (3.3, 40, 2, 2)]:
+            self.assertIn(expected, found)
+        self.assertFalse([n for n in result["notes"] if n["pitch"] > 45], "倍音を音として載せない")
 
     def test_covers_the_end(self):
         # 曲の最後まで採譜する（長さ×86フレームで切ると、30秒で約0.2秒、4分で約1.6秒欠ける）
@@ -207,9 +248,26 @@ class TabJobTest(unittest.TestCase):
         self.make_song(tab="processing", tab_progress=30)
         self.assertEqual(self.wait(separator.Library())["tab"], "done", "中断された採譜は起動時にやり直す")
 
-    def test_needs_guitar(self):
+    @unittest.skipUnless(HAS_MODEL, "onnxruntime がないため")
+    def test_bass(self):
+        self.make_song()
+        lib = separator.Library()
+        self.assertTrue(lib.transcribe_tab("song00000001", "bass"))
+        for _ in range(600):
+            song = lib.list()[0]
+            if song["bass_tab"] in ("done", "error"):
+                break
+            time.sleep(0.05)
+        self.assertEqual((song["bass_tab"], song["tab"]), ("done", None), "ギターとは別に採譜する")
+        data = json.loads(lib.tab_path("song00000001", "bass").read_text())
+        self.assertEqual(data["instrument"], "bass")
+        self.assertIsNone(lib.tab_path("song00000001"))
+
+    def test_needs_the_stem(self):
         self.make_song(stems=("bass",))
-        self.assertFalse(separator.Library().transcribe_tab("song00000001"), "ギターのステムがなければ採譜できない")
+        lib = separator.Library()
+        self.assertFalse(lib.transcribe_tab("song00000001"), "ギターのステムがなければ採譜できない")
+        self.assertEqual(lib.list()[0]["bass_tab"], None)
 
 
 if __name__ == "__main__":

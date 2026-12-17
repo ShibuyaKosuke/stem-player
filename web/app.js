@@ -540,37 +540,61 @@ async function transcribe() {
 
 /* ---------- タブ譜 ----------
    tab.py が採譜した音符を、2小節ずつのタブ譜に描く。再生位置を追いかけ、鳴っている音を目立たせる。 */
-const tab = { songId: null, data: null, hidden: false, page: null }; // hiddenは曲を切り替えても引き継ぐ
-const STRING_NAMES = ['E', 'A', 'D', 'G', 'B', 'E'];
+// open: 欄を出すか（nullなら、採譜を始めた楽器があれば出す）。openとinstrumentは曲を切り替えても引き継ぐ
+const tab = { songId: null, instrument: 'guitar', open: null, loaded: {}, data: null, page: null };
+// 楽器ごとの、曲の情報のキー・APIの名前・表示名
+const TAB_KINDS = {
+  guitar: { field: 'tab', path: 'tab', label: 'ギター' },
+  bass: { field: 'bass_tab', path: 'bass-tab', label: 'ベース' },
+};
 const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 
 /** 採譜の状態を表示し、終わっていれば結果を読み込む。 */
 async function syncTab() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
-  if (tab.songId !== song.id) { tab.songId = song.id; tab.data = null; tab.page = null; $('tab-notes').replaceChildren(); }
-  if (song.tab !== 'done') tab.data = null;
-  const state = song.tab ?? null;
-  $('tab-start').hidden = state != null || !song.stems.includes('guitar');
-  $('tab').hidden = state == null || tab.hidden;
-  $('tab-toggle').hidden = state == null;
-  setText('tab-toggle', tab.hidden ? 'タブ譜を表示' : 'タブ譜を隠す');
-  $('tab-staff').hidden = !tab.data?.notes.length;
+  if (tab.songId !== song.id) { tab.songId = song.id; tab.loaded = {}; tab.page = null; $('tab-notes').replaceChildren(); }
+  const available = Object.keys(TAB_KINDS).filter(i => song.stems.includes(i));
+  $('tab-toggle').hidden = !available.length;
+  if (!available.length) { $('tab').hidden = true; tab.data = null; return; }
+  const instrument = available.includes(tab.instrument) ? tab.instrument : available[0];
+  const { field, path, label } = TAB_KINDS[instrument];
+  const state = song[field] ?? null;
+  if (state !== 'done') delete tab.loaded[instrument];
+  const data = tab.loaded[instrument] ?? null;
+  if (tab.data !== data) { tab.data = data; tab.page = null; }
+  const open = tab.open ?? available.some(i => song[TAB_KINDS[i].field] != null);
+  $('tab').hidden = !open;
+  setText('tab-toggle', open ? 'タブ譜を隠す' : 'タブ譜を表示');
+  for (const i of Object.keys(TAB_KINDS)) {
+    $(`tab-${i}`).hidden = !available.includes(i) || available.length < 2;
+    $(`tab-${i}`).setAttribute('aria-pressed', i === instrument);
+  }
+  $('tab-staff').hidden = !data?.notes.length;
+  $('tab-start').hidden = state != null;
   $('tab-retry').hidden = state !== 'error';
-  $('tab-redo').hidden = !tab.data;
+  $('tab-redo').hidden = !data;
+  const error = song[`${field}_error`];
   setText('tab-note', {
-    queued: 'タブ譜の採譜を待っています…',
-    processing: `ギターの音を聞き取っています… ${song.tab_progress ?? 0}%`,
-    error: `タブ譜を作れませんでした${song.tab_error ? `（${song.tab_error}）` : ''}`,
-    done: !tab.data ? '' : !tab.data.notes.length ? 'ギターの音を聞き取れませんでした。'
+    null: `${label}のタブ譜はまだありません。`,
+    queued: `${label}のタブ譜の採譜を待っています…`,
+    processing: `${label}の音を聞き取っています… ${song[`${field}_progress`] ?? 0}%`,
+    error: `${label}のタブ譜を作れませんでした${error ? `（${error}）` : ''}`,
+    done: !data ? '' : !data.notes.length ? `${label}の音を聞き取れませんでした。`
       : `自動の採譜です。間違いもあります。${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
   }[state] ?? '');
-  if (state === 'done' && !tab.data) {
+  if (state === 'done' && !data) {
     try {
-      const data = await api(`/${song.id}/tab`);
-      if (tab.songId === song.id && !tab.data) { tab.data = data; tab.page = null; syncTab(); }
+      const loaded = await api(`/${song.id}/${path}`);
+      if (tab.songId === song.id && !tab.loaded[instrument]) { tab.loaded[instrument] = loaded; syncTab(); }
     } catch { /* 次回の更新で再試行する */ }
   }
+}
+
+function chooseTab(instrument) {
+  tab.instrument = instrument;
+  $('tab-notes').replaceChildren();
+  syncTab();
 }
 
 /** 位置tを含むページ（2小節ぶん）の範囲。小節がなければ4秒ずつ。 */
@@ -599,27 +623,28 @@ function drawTab() {
   tab.page = page;
   g.setTransform(scale, 0, 0, scale, 0, 0);
   g.clearRect(0, 0, w, h);
-  const left = 26, right = w - 4, top = 18, gap = (h - top - 10) / 5;
+  const { tuning } = tab.data, strings = tuning.length;
+  const left = 26, right = w - 4, top = 18, gap = (h - top - 10) / (strings - 1);
   const x = t => left + (t - page.start) / (page.end - page.start) * (right - left);
   const y = string => top + (string - 1) * gap; // 1弦が上
+  const lowest = y(strings);
   // 弦と、開放弦の音の名前
   g.font = '11px -apple-system, sans-serif';
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (let s = 1; s <= 6; s++) {
+  for (let s = 1; s <= strings; s++) {
     g.fillStyle = '#3d454e';
     g.fillRect(left, Math.round(y(s)), right - left, 1);
     g.fillStyle = '#9aa3ad';
-    const open = tab.data.tuning[6 - s];
-    g.fillText(open == null ? STRING_NAMES[6 - s] : NOTE_NAMES[open % 12], 10, y(s));
+    g.fillText(NOTE_NAMES[tuning[strings - s] % 12], 10, y(s));
   }
   // 小節線と拍、小節番号
   for (const bar of page.bars) {
     g.fillStyle = '#6b7580';
-    g.fillRect(Math.round(x(bar.beats[0])), y(1), 1, y(6) - y(1) + 1);
+    g.fillRect(Math.round(x(bar.beats[0])), y(1), 1, lowest - y(1) + 1);
     g.textAlign = 'left';
     g.fillText(bar.number, x(bar.beats[0]) + 3, 7);
     g.fillStyle = '#2f353c';
-    for (const beat of bar.beats.slice(1)) g.fillRect(Math.round(x(beat)), y(1), 1, y(6) - y(1) + 1);
+    for (const beat of bar.beats.slice(1)) g.fillRect(Math.round(x(beat)), y(1), 1, lowest - y(1) + 1);
   }
   // 音符。弦の線を消してからフレットの数字を書く
   g.font = '600 12px -apple-system, sans-serif';
@@ -637,7 +662,7 @@ function drawTab() {
   // 再生位置
   if (now >= page.start && now <= page.end) {
     g.fillStyle = '#f2b84bcc';
-    g.fillRect(Math.round(x(now)), top - 9, 1.5, y(6) - top + 18);
+    g.fillRect(Math.round(x(now)), top - 9, 1.5, lowest - top + 18);
   }
 }
 
@@ -654,8 +679,10 @@ function listTabNotes(page) {
 }
 
 async function startTab() {
-  tab.hidden = false; // 進み具合が見えるようにする
-  try { await post(selected, 'tab'); } catch (e) { alert(e.message); }
+  const song = currentSong(), available = Object.keys(TAB_KINDS).filter(i => song.stems.includes(i));
+  const instrument = available.includes(tab.instrument) ? tab.instrument : available[0];
+  tab.open = true; // 進み具合が見えるようにする
+  try { await post(selected, TAB_KINDS[instrument].path); } catch (e) { alert(e.message); }
   await refresh();
 }
 
@@ -1044,7 +1071,9 @@ for (const id of ['lyric-now', 'lyric-next']) {
 $('tab-start').onclick = startTab;
 $('tab-retry').onclick = startTab;
 $('tab-redo').onclick = startTab;
-$('tab-toggle').onclick = () => { tab.hidden = !tab.hidden; syncTab(); };
+$('tab-toggle').onclick = () => { tab.open = $('tab').hidden; syncTab(); };
+$('tab-guitar').onclick = () => chooseTab('guitar');
+$('tab-bass').onclick = () => chooseTab('bass');
 $('tab-staff').onpointerdown = e => {
   if (!tab.page) return;
   const box = $('tab-staff').getBoundingClientRect(), left = 26;

@@ -1,13 +1,13 @@
-"""ギターのステムから音符を採譜し、弦とフレットに割り当てたタブ譜をJSONに書き出す。
+"""ギターやベースのステムから音符を採譜し、弦とフレットに割り当てたタブ譜をJSONに書き出す。
 
-使い方: python tab.py <ギターのFLAC> <出力JSON>
+使い方: python tab.py <ステムのFLAC> <出力JSON> [guitar|bass]（省略するとguitar）
 進捗は「progress 数字」の行で標準出力に出す。
 
 採譜には Basic Pitch（Spotify、Apache License 2.0）の学習済みモデルを使う（models/basic_pitch）。
 音符の取り出し（decode）は Basic Pitch の note_creation.py を元に numpy だけで書き直したもの。
 
-出力: { tuning: [各弦の開放弦の音（6弦から）], notes: [{ start, end, pitch, string, fret }] }
-pitchはMIDI番号、stringは1（1弦・高いE）〜6（6弦・低いE）。
+出力: { instrument, tuning: [各弦の開放弦の音（いちばん低い弦から）], notes: [{ start, end, pitch, string, fret }] }
+pitchはMIDI番号、stringは1（いちばん高い弦）〜弦の数（いちばん低い弦）。
 """
 import itertools
 import json
@@ -34,9 +34,14 @@ FRAME_THRESHOLD = 0.3
 MIN_NOTE_FRAMES = 11                    # 約128ミリ秒より短い音は捨てる
 ENERGY_TOLERANCE = 11
 
-# ギター
-TUNING = [40, 45, 50, 55, 59, 64]       # 6弦から1弦へ。E2 A2 D3 G3 B3 E4
-FRETS = 22
+# 楽器。tuningはいちばん低い弦から。most_notesは同時に弾く音の最大数
+INSTRUMENTS = {
+    "guitar": {"tuning": [40, 45, 50, 55, 59, 64], "frets": 22, "most_notes": 6},  # E2 A2 D3 G3 B3 E4
+    # ベースは単音が基本。1音ずつにし、倍音や鳴り残りを別の音として載せないようにする
+    "bass": {"tuning": [28, 33, 38, 43], "frets": 20, "most_notes": 1},             # E1 A1 D2 G2
+}
+GUITAR = INSTRUMENTS["guitar"]
+TUNING, FRETS = GUITAR["tuning"], GUITAR["frets"]
 CHORD_GAP = 0.035                       # これより近い発音は同時に弾いたとみなす
 MIN_AMPLITUDE = 0.35                    # これより弱い音はタブ譜に載せない（倍音や余韻の誤検出が多い）
 
@@ -143,13 +148,13 @@ def decode(note, onset, low=LOWEST, high=HIGHEST):
 
 # ---------- 弦とフレットへの割り当て ----------
 
-def fingerings(pitches):
+def fingerings(pitches, instrument=GUITAR):
     """同時に鳴る音（低い順）を、弦の順を保って別々の弦に割り当てる方法をすべて返す。
-    各方法は [(弦の番号 0=6弦〜5=1弦, フレット)]。"""
-    out = []
-    for strings in itertools.combinations(range(len(TUNING)), len(pitches)):
-        frets = [p - TUNING[s] for p, s in zip(pitches, strings)]
-        if all(0 <= f <= FRETS for f in frets):
+    各方法は [(弦の番号 0=いちばん低い弦〜, フレット)]。"""
+    tuning, out = instrument["tuning"], []
+    for strings in itertools.combinations(range(len(tuning)), len(pitches)):
+        frets = [p - tuning[s] for p, s in zip(pitches, strings)]
+        if all(0 <= f <= instrument["frets"] for f in frets):
             out.append(list(zip(strings, frets)))
     return out
 
@@ -191,22 +196,23 @@ def chords_of(notes):
     return groups
 
 
-def playable(group):
+def playable(group, instrument=GUITAR):
     """弾ける形になるまで、弱い音から捨てる。音の低い順に並べて、割り当て方の一覧とともに返す。"""
-    group = sorted(group, key=lambda n: -n["amplitude"])[:len(TUNING)]
+    group = sorted(group, key=lambda n: -n["amplitude"])[:instrument["most_notes"]]
     while group:
         ordered = sorted(group, key=lambda n: n["pitch"])
-        if len({n["pitch"] for n in ordered}) == len(ordered) and (options := fingerings([n["pitch"] for n in ordered])):
+        if (len({n["pitch"] for n in ordered}) == len(ordered)
+                and (options := fingerings([n["pitch"] for n in ordered], instrument))):
             return ordered, options
         group = group[:-1]
     return [], []
 
 
-def fret(notes):
+def fret(notes, instrument=GUITAR):
     """音符（{start, end, pitch, amplitude}）に弦とフレットを割り当てる。
     左手の移動が少なく押さえやすい並びを、全体で選ぶ（ビタビ）。
     後の移動の難しさは手の位置で変わるので、(押さえ方, 手の位置) ごとに最善の経路を残す。"""
-    groups = [g for g in (playable(g) for g in chords_of(notes)) if g[0]]
+    groups = [g for g in (playable(g, instrument) for g in chords_of(notes)) if g[0]]
     if not groups:
         return []
     # 各段: { (押さえ方の番号, 手の位置): (ここまでの合計, 1つ前の段の状態) }
@@ -230,28 +236,57 @@ def fret(notes):
         group, options = groups[k]
         for n, (string, f) in zip(group, options[state[0]]):
             out.append({"start": n["start"], "end": n["end"], "pitch": n["pitch"],
-                        "string": len(TUNING) - string, "fret": f})
+                        "string": len(instrument["tuning"]) - string, "fret": f})
         state = table[k][state][1]
     return sorted(out, key=lambda n: (n["start"], n["string"]))
 
 
 # ---------- 実行 ----------
 
-def transcribe(audio, progress=lambda percent: None):
+OVERTONES = (12, 19, 24)                # 2・3・4倍音（1オクターブ、1オクターブと5度、2オクターブ上）
+
+
+def without_overtones(notes):
+    """低い音が鳴っている間に始まる、その倍音の高さの音を捨てる。ベースでは倍音を音として拾いやすい。"""
+    def ghost(n):
+        return any(n["pitch"] - m["pitch"] in OVERTONES and m["start"] - CHORD_GAP <= n["start"] < m["end"]
+                   for m in notes)
+    return [n for n in notes if not ghost(n)]
+
+
+def monophonic(notes):
+    """同時に始まる音から1つを選ぶ。前の音の鳴り残りより、新しく弾いた音（前と違う高さ）を優先する。"""
+    out, last = [], None
+    for group in chords_of(notes):
+        fresh = [n for n in group if n["pitch"] != last] or group
+        pick = max(fresh, key=lambda n: n["amplitude"])
+        out.append(pick)
+        last = pick["pitch"]
+    return out
+
+
+def transcribe(audio, progress=lambda percent: None, name="guitar"):
+    instrument = INSTRUMENTS[name]
+    tuning = instrument["tuning"]
     output = activations(audio, progress)
     times = frame_times(len(output["note"]))
-    found = decode(output["note"], output["onset"], TUNING[0] - MIDI_OFFSET, TUNING[-1] + FRETS - MIDI_OFFSET)
+    found = decode(output["note"], output["onset"], tuning[0] - MIDI_OFFSET, tuning[-1] + instrument["frets"] - MIDI_OFFSET)
     notes = [{"start": round(float(times[a]), 3), "end": round(float(times[min(b, len(times) - 1)]), 3),
               "pitch": pitch, "amplitude": amplitude}
              for a, b, pitch, amplitude in found if amplitude >= MIN_AMPLITUDE]
+    if name == "bass":
+        notes = monophonic(without_overtones(notes))
     progress(95)
-    return {"tuning": TUNING, "notes": fret(notes)}
+    return {"instrument": name, "tuning": tuning, "notes": fret(notes, instrument)}
 
 
-def main(guitar, output):
+def main(source, output, name="guitar"):
+    if name not in INSTRUMENTS:
+        sys.exit(f"不明な楽器です: {name}")
+
     def progress(percent):
         print(f"progress {percent}", flush=True)
-    result = transcribe(load(guitar), progress)
+    result = transcribe(load(source), progress, name)
     Path(output).write_text(json.dumps(result, ensure_ascii=False))
 
 
