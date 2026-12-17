@@ -27,7 +27,7 @@ def main(vocals, output):
         if text:
             lines.append({"start": round(segment.start, 2), "end": round(segment.end, 2), "text": text})
         print(f"progress {min(99, int(segment.end / max(info.duration, 1) * 100))}", flush=True)
-    Path(output).write_text(json.dumps({"language": info.language, "lines": lines}, ensure_ascii=False))
+    Path(output).write_text(json.dumps({"language": info.language, "lines": lines}, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,23 @@
 # Stem Player
 
-Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOSアプリ。処理はすべてMac内で完結します。
+Demucsで楽曲を楽器ごとのステムに分割し、同期再生するアプリ（Mac・Windows）。処理はすべて手元のパソコン内で完結します。
 
 ## 準備
 
-必要なもの: `brew install uv ffmpeg`
+### Mac
+
+必要なもの: Apple シリコンの Mac（macOS 14 以降）、`brew install uv ffmpeg`
 
     ./make_app.sh        # 「Stem Player.app」を作成（フォルダを移動したら再実行）
+
+### Windows
+
+必要なもの: 64ビットの Windows 10 / 11。PowerShell で次を実行して uv と ffmpeg を入れる
+
+    winget install --id=astral-sh.uv -e
+    winget install --id=Gyan.FFmpeg -e
+
+`make_app.cmd` をダブルクリックすると、デスクトップとスタートメニューに「Stem Player」ができます（フォルダを移動したら再実行）。分割は CPU で行います。NVIDIA の GPU があれば、GPU 用の PyTorch を入れると分割が速くなります（Wiki の「インストール」を参照）。
 
 ターミナルから起動する場合は `uv run app.py`。
 
@@ -64,7 +75,7 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 - 「ここを1小節目にする」: 再生位置にいちばん近い拍を、1小節目の1拍目にする
 - 「小節数」: テンポが半分 / 倍に検出されたときに切り替える
 
-曲とステム（FLAC）は `~/Music/Stem Player/` に保存されます。
+曲とステム（FLAC）は `~/Music/Stem Player/`（Windows では `ミュージック\Stem Player`）に保存されます。
 
 ## 構成
 

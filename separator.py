@@ -1,6 +1,7 @@
 """楽曲ライブラリの管理と、Demucsによる分割・拍とコードの解析・歌詞の書き起こし・タブ譜の採譜ジョブの実行。"""
 import json
 import os
+import platform
 import queue
 import re
 import shutil
@@ -18,6 +19,36 @@ MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
 STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 PERCENT = re.compile(r"(\d+)%\|")
 PROGRESS = re.compile(r"^progress (\d+)$")
+WINDOWS = sys.platform == "win32"
+
+
+def python():
+    """子プロセスに使うPython。Windowsでpythonw（画面なし）から起動すると、ffmpegなどの黒い画面が出るので、
+    コンソール用のpython.exeを使い、ウィンドウを出さない設定で起動する（start参照）。"""
+    exe = Path(sys.executable)
+    if WINDOWS and exe.stem.lower() == "pythonw" and exe.with_name("python.exe").exists():
+        return str(exe.with_name("python.exe"))
+    return sys.executable
+
+
+def start(command, env=None, **options):
+    """子プロセスを起動する。出力はUTF-8に揃え（Windowsの既定はShift-JIS）、Windowsではウィンドウを出さない。"""
+    env = {**os.environ, **(env or {}), "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+    if WINDOWS:
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return subprocess.Popen([python(), *command], env=env, **options)
+
+
+def device():
+    """Demucsの分割に使うGPU。Apple シリコンならMPS、NVIDIAのGPUとGPU用のPyTorchがあればCUDA、なければCPU（None）。"""
+    if os.environ.get("STEM_PLAYER_CPU"):
+        return None
+    import torch
+    if sys.platform == "darwin" and platform.machine() == "arm64" and torch.backends.mps.is_available():
+        return "mps"
+    if torch.cuda.is_available():
+        return "cuda"
+    return None
 # 楽器ごとのタブ譜の項目名（曲の情報のキーと、結果のファイル名）。ギターは以前の版との互換のため "tab"
 TABS = {"guitar": "tab", "bass": "bass_tab"}
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
@@ -73,9 +104,9 @@ class Library:
             if not path or not path.exists():
                 return None
             edits = path.with_name("lyrics_edits.json")
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             if edits.exists():
-                data["lines"] = json.loads(edits.read_text())
+                data["lines"] = json.loads(edits.read_text(encoding="utf-8"))
             data["edited"] = edits.exists()
             return data
 
@@ -122,7 +153,7 @@ class Library:
             song = self.songs.get(song_id)
             if not song or song["chords"] != "done":
                 return None
-            data = json.loads((LIBRARY / song_id / "chords.json").read_text())
+            data = json.loads((LIBRARY / song_id / "chords.json").read_text(encoding="utf-8"))
             edits = self._chord_edits(song_id)
         for i, chord in edits.items():
             if i < len(data["chords"]):
@@ -317,8 +348,10 @@ class Library:
             if self.running_id == song_id and self.process:
                 self.process.terminate()
         folder = LIBRARY / song_id
-        trash = Path("/usr/bin/trash")
-        if not (trash.exists() and subprocess.run([trash, folder], capture_output=True).returncode == 0):
+        try:  # ゴミ箱（Windowsではごみ箱）に入れる。入れられなければ消す
+            from send2trash import send2trash
+            send2trash(folder)
+        except Exception:
             shutil.rmtree(folder, ignore_errors=True)
         return True
 
@@ -331,7 +364,7 @@ class Library:
     def _load(self):
         self._load_songs()
         try:
-            setlists = json.loads((LIBRARY / "setlists.json").read_text())
+            setlists = json.loads((LIBRARY / "setlists.json").read_text(encoding="utf-8"))
             self.setlists = [{"id": str(s["id"]), "name": str(s["name"]),
                               "songs": [i for i in s["songs"] if i in self.songs]} for s in setlists]
         except (OSError, ValueError, KeyError, TypeError):
@@ -340,7 +373,7 @@ class Library:
     def _load_songs(self):
         for meta in LIBRARY.glob("*/meta.json"):
             try:
-                song = json.loads(meta.read_text())
+                song = json.loads(meta.read_text(encoding="utf-8"))
                 if song["id"] != meta.parent.name:
                     continue
             except (ValueError, KeyError, TypeError):
@@ -374,13 +407,13 @@ class Library:
 
     def _write(self, path, data):
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(path)
 
     def _chord_edits(self, song_id):
         """手で直したコード。{ 拍の番号: コード }"""
         path = LIBRARY / song_id / "chord_edits.json"
-        return {int(i): chord for i, chord in json.loads(path.read_text()).items()} if path.exists() else {}
+        return {int(i): chord for i, chord in json.loads(path.read_text(encoding="utf-8")).items()} if path.exists() else {}
 
     def _worker(self):
         while True:
@@ -431,9 +464,8 @@ class Library:
         try:
             with self.lock:
                 if song["id"] in self.songs:
-                    self.process = subprocess.Popen(
-                        [sys.executable, str(Path(__file__).with_name(f"{kind}.py")),
-                         *map(str, inputs), str(output)],
+                    self.process = start(
+                        [str(Path(__file__).with_name(f"{kind}.py")), *map(str, inputs), str(output)],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if self.process:
                 ok = self.process.wait() == 0 and output.exists()
@@ -455,11 +487,9 @@ class Library:
             with self.lock:
                 if song["id"] in self.songs:
                     song[kind] = "processing"
-                    self.process = subprocess.Popen(
-                        [sys.executable, str(Path(__file__).with_name(f"{script or kind}.py")), str(source), str(output),
-                         *options],
-                        env={**os.environ, "PYTHONUNBUFFERED": "1"},
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+                    self.process = start(
+                        [str(Path(__file__).with_name(f"{script or kind}.py")), str(source), str(output), *options],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
             if self.process:
                 with self.process.stdout as lines:
                     for text in lines:
@@ -485,21 +515,19 @@ class Library:
         work = folder / "work"
         shutil.rmtree(work, ignore_errors=True)
         command = [
-            sys.executable, "-m", "demucs", "-n", song["model"], "--flac",
+            "-m", "demucs", "-n", song["model"], "--flac",
             # 既定のrescaleはステムごとに音量を変え、元のバランスが崩れる
             "--clip-mode", "clamp",
             "--filename", "{stem}.{ext}", "-o", str(work),
             str(folder / song["source"]),
         ]
-        import torch
-        if torch.backends.mps.is_available():
-            command[3:3] = ["-d", "mps"]
-        env = {**os.environ, "PYTORCH_ENABLE_MPS_FALLBACK": "1", "PYTHONUNBUFFERED": "1"}
+        if gpu := device():
+            command[2:2] = ["-d", gpu]
         with self.lock:
             if song["id"] not in self.songs:
                 raise RuntimeError("削除されました")
-            self.process = process = subprocess.Popen(
-                command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.process = process = start(command, env={"PYTORCH_ENABLE_MPS_FALLBACK": "1"},
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         code, log = self._follow(process, song)
         if code != 0:
             shutil.rmtree(work, ignore_errors=True)
