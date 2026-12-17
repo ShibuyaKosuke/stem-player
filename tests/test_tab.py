@@ -73,6 +73,11 @@ class FretTest(unittest.TestCase):
         fretted = [n["fret"] for n in notes if n["fret"]]
         self.assertLessEqual(max(fretted) - min(fretted), 4)
 
+    def test_keeps_hand_position_for_later(self):
+        # 64を開放弦で弾けば、手を19フレットに置いたまま86を弾ける。途中で手を下ろす経路より楽
+        shape = self.shapes([note(i * 0.15, p) for i, p in enumerate([69, 64, 86])])
+        self.assertEqual(shape[64], (1, 0))
+
     def test_unplayable_notes_are_dropped(self):
         # ギターより低い音は載せず、同時に7つ以上の音は弱いものから捨てる
         self.assertEqual(tab.fret([note(0, 30)]), [])
@@ -132,6 +137,14 @@ class TranscribeTest(unittest.TestCase):
         for n in result["notes"]:
             self.assertEqual(n["pitch"], tab.TUNING[6 - n["string"]] + n["fret"])
             self.assertLess(n["start"], n["end"])
+
+
+    def test_covers_the_end(self):
+        # 曲の最後まで採譜する（長さ×86フレームで切ると、30秒で約0.2秒、4分で約1.6秒欠ける）
+        output = tab.activations(np.zeros(tab.RATE * 30, np.float32))
+        times = tab.frame_times(len(output["note"]))
+        self.assertGreater(times[-1], 29.95)
+        self.assertLess(times[-1], 30)
 
 
 class TabJobTest(unittest.TestCase):
