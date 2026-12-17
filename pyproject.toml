@@ -8,8 +8,12 @@ requires-python = ">=3.11,<3.12"
 dependencies = [
     "demucs==4.0.1",
     # torchaudio 2.9以降は保存にtorchcodecが必要になるため固定
-    "torch==2.8.0",
-    "torchaudio==2.8.0",
+    "torch==2.8.0; sys_platform != 'darwin' or platform_machine == 'arm64'",
+    "torchaudio==2.8.0; sys_platform != 'darwin' or platform_machine == 'arm64'",
+    # Intel Mac向けのPyTorchは2.2.2が最後。numpy 1.x向けに作られているので、numpyも2未満にする
+    "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "torchaudio==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "numpy<2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "beat-this==1.1.0",
     "soundfile",
     "numpy<2.3",
@@ -18,4 +22,9 @@ dependencies = [
 ]
 
 [tool.uv]
+# Apple シリコンとIntelの両方のMacで入れられる版だけを選ぶ（どちらかで入らない版に上げると uv lock が失敗する）
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
 package = false

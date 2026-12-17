@@ -1,6 +1,7 @@
 """楽曲ライブラリの管理と、Demucsによる分割・拍とコードの解析・歌詞の書き起こし・タブ譜の採譜ジョブの実行。"""
 import json
 import os
+import platform
 import queue
 import re
 import shutil
@@ -18,6 +19,16 @@ MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
 STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 PERCENT = re.compile(r"(\d+)%\|")
 PROGRESS = re.compile(r"^progress (\d+)$")
+
+
+def use_mps():
+    """Demucsの分割にGPU（MPS）を使うか。IntelのMacでは使わない（PyTorch 2.2では対応が不十分で、CPUの方が確実）。"""
+    if platform.machine() != "arm64" or os.environ.get("STEM_PLAYER_CPU"):
+        return False
+    import torch
+    return torch.backends.mps.is_available()
+
+
 # 楽器ごとのタブ譜の項目名（曲の情報のキーと、結果のファイル名）。ギターは以前の版との互換のため "tab"
 TABS = {"guitar": "tab", "bass": "bass_tab"}
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
@@ -491,8 +502,7 @@ class Library:
             "--filename", "{stem}.{ext}", "-o", str(work),
             str(folder / song["source"]),
         ]
-        import torch
-        if torch.backends.mps.is_available():
+        if use_mps():
             command[3:3] = ["-d", "mps"]
         env = {**os.environ, "PYTORCH_ENABLE_MPS_FALLBACK": "1", "PYTHONUNBUFFERED": "1"}
         with self.lock:

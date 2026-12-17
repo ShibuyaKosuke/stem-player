@@ -4,7 +4,9 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 
 ## 準備
 
-必要なもの: `brew install uv ffmpeg`
+必要なもの: macOS 14 以降の Apple シリコンの Mac か、macOS 13 以降の Intel Mac。`brew install uv ffmpeg`
+
+Intel Mac では、Intel Mac 向けの最後の版の PyTorch（2.2.2）を使い、分割は CPU で行います（Apple シリコンより時間がかかります）。
 
     ./make_app.sh        # 「Stem Player.app」を作成（フォルダを移動したら再実行）
 

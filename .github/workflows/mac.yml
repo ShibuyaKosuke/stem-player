@@ -1,0 +1,50 @@
+name: Macで動作確認
+
+# 実際のMac（Apple シリコンとIntel）に uv.lock のとおり依存を入れ、学習済みのモデルで
+# 分割・拍・コード・タブ譜・歌詞の処理を通しで動かす。依存や処理のコードが変わったときに動かす。
+on:
+  push:
+    branches: [main]
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - "*.py"
+      - tests/**
+      - models/**
+      - .github/workflows/mac.yml
+  pull_request:
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - "*.py"
+      - tests/**
+      - models/**
+      - .github/workflows/mac.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  models:
+    name: モデルを動かす（${{ matrix.name }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: Apple シリコン
+          - os: macos-15-intel  # GitHubのIntel Macは2027年8月まで
+            name: Intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --frozen
+      - run: uv run --frozen python -m unittest discover -v tests
+      - run: uv run --frozen python tests/smoke_models.py

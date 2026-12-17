@@ -1,0 +1,104 @@
+"""実際のMacで、学習済みのモデルを使ってアプリの処理を通しで動かす（CIの「Macで動作確認」用）。
+
+短い合成音を曲として追加し、アプリと同じ流れで
+分割（Demucs）→ 拍と小節（Beat This!）→ コード → ギター・ベースのタブ譜（Basic Pitch）
+を行い、結果ができることを確かめる。歌詞はWhisperの小さいモデル（tiny）で書き起こしが動くことだけ確かめる。
+
+使い方: uv run python tests/smoke_models.py（初回はモデルをダウンロードする）
+unittest の対象にしないよう、名前を test_ で始めていない。
+"""
+import io
+import os
+import platform
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+import soundfile
+
+library_dir = tempfile.mkdtemp(prefix="stem-player-smoke-")
+os.environ["STEM_PLAYER_LIBRARY"] = library_dir  # separatorを読み込む前に決める
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import separator  # noqa: E402
+
+RATE = 44100
+
+
+def song():
+    """120BPMで、ドラム・ベース・ギターの和音らしい音が鳴る12秒の曲。"""
+    t = np.arange(RATE * 12) / RATE
+    beat = np.mod(t, 0.5)
+    kick = np.sin(2 * np.pi * 60 * t) * np.exp(-beat * 30)
+    hat = np.random.default_rng(0).normal(0, 1, len(t)) * np.exp(-np.mod(t + 0.25, 0.5) * 80) * 0.2
+    roots = [40, 45, 43, 38]  # E A G D（2秒ずつ）
+    root = np.array([roots[int(x // 2) % 4] for x in t])
+    hz = 440 * 2 ** ((root - 69) / 12)
+    bass = np.sin(2 * np.pi * np.cumsum(hz) / RATE) * np.exp(-beat * 4) * 0.5
+    chord = sum(np.sign(np.sin(2 * np.pi * np.cumsum(hz * 2 ** (k / 12) * 2) / RATE)) for k in (0, 4, 7))
+    guitar = chord * np.exp(-np.mod(t, 1.0) * 3) * 0.08
+    mix = kick * 0.6 + hat + bass + guitar
+    mix = mix / np.abs(mix).max() * 0.8
+    buffer = io.BytesIO()
+    soundfile.write(buffer, np.stack([mix, mix], 1).astype(np.float32), RATE, format="WAV")
+    return buffer.getvalue()
+
+
+def wait(lib, song_id, keys, limit=1800):
+    start = time.time()
+    last = None
+    while time.time() - start < limit:
+        item = next(s for s in lib.list() if s["id"] == song_id)
+        state = {k: item.get(k) for k in keys}
+        if state != last:
+            print(f"  {int(time.time() - start):4d}秒 {state}", flush=True)
+            last = state
+        if item["status"] == "error":
+            sys.exit(f"分割に失敗しました: {item['error']}")
+        for k in keys:
+            if item.get(k) == "error":
+                sys.exit(f"{k} に失敗しました: {item.get(f'{k}_error')}")
+        if all(item.get(k) == "done" for k in keys):
+            return item
+        time.sleep(2)
+    sys.exit(f"時間内に終わりませんでした: {last}")
+
+
+def main():
+    import torch
+    print(f"Mac: {platform.machine()}, macOS {platform.mac_ver()[0]}, torch {torch.__version__}, "
+          f"numpy {np.__version__}, MPS: {separator.use_mps()}", flush=True)
+    lib = separator.Library()
+
+    print("分割・拍・コード（6パート）", flush=True)
+    data = song()
+    created = lib.create("smoke.wav", "htdemucs_6s", io.BytesIO(data), len(data))
+    item = wait(lib, created["id"], ["status", "beats", "chords"])
+    print(f"  パート: {item['stems']}", flush=True)
+    assert {"vocals", "drums", "bass", "guitar", "piano", "other"} <= set(item["stems"])
+    beats = lib.beats_path(created["id"]).read_text()
+    assert '"beats"' in beats, beats
+    chords = lib.chords(created["id"])
+    print(f"  コード: {len(chords['chords'])}拍ぶん", flush=True)
+
+    print("タブ譜（ギター・ベース）", flush=True)
+    for instrument in ("guitar", "bass"):
+        assert lib.transcribe_tab(created["id"], instrument)
+    wait(lib, created["id"], ["tab", "bass_tab"])
+    for instrument in ("guitar", "bass"):
+        text = lib.tab_path(created["id"], instrument).read_text()
+        print(f"  {instrument}: {text.count('fret')}音", flush=True)
+
+    print("歌詞（Whisper tiny で、書き起こしが動くことだけ）", flush=True)
+    from faster_whisper import WhisperModel
+    model = WhisperModel("tiny", device="cpu", compute_type="int8")
+    segments, info = model.transcribe(str(Path(library_dir) / created["id"] / "stems" / "vocals.flac"), vad_filter=True)
+    print(f"  {len(list(segments))}行、言語の推定: {info.language}", flush=True)
+
+    print("すべて動きました", flush=True)
+
+
+if __name__ == "__main__":
+    main()
