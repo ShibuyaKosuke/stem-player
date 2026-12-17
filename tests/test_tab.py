@@ -1,0 +1,203 @@
+"""タブ譜の採譜（tab.py）と、そのジョブのテスト。実行: python3 -m unittest discover tests
+
+モデルを動かすテストは onnxruntime が入っているときだけ行う。
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import separator  # noqa: E402
+import tab  # noqa: E402
+
+try:
+    import onnxruntime  # noqa: F401
+    HAS_MODEL = True
+except ImportError:
+    HAS_MODEL = False
+
+RATE = 44100
+
+
+def pluck(midi, seconds, seed=0):
+    """Karplus-Strong法で、ギターの弦をはじいたような音を作る。"""
+    rng = np.random.default_rng(seed + midi)
+    period = int(RATE / (440 * 2 ** ((midi - 69) / 12)))
+    buffer, out = rng.uniform(-1, 1, period), np.zeros(int(RATE * seconds))
+    for i in range(len(out)):
+        k = i % period
+        out[i] = buffer[k]
+        buffer[k] = 0.996 * 0.5 * (buffer[k] + buffer[(k + 1) % period])
+    return out
+
+
+def phrase(events, seconds):
+    """[(秒, [MIDI番号])] の音を並べたモノラルの音。"""
+    audio = np.zeros(int(RATE * seconds))
+    for at, pitches in events:
+        for pitch in pitches:
+            sound = pluck(pitch, 1.4) * 0.25
+            start = int(at * RATE)
+            audio[start:start + len(sound)] += sound[:len(audio) - start]
+    return audio
+
+
+def note(start, pitch, amplitude=0.8):
+    return {"start": start, "end": start + 0.4, "pitch": pitch, "amplitude": amplitude}
+
+
+class FretTest(unittest.TestCase):
+    def shapes(self, notes):
+        return {n["pitch"]: (n["string"], n["fret"]) for n in tab.fret(notes)}
+
+    def test_open_chord(self):
+        # Cのコード（x32010）。開放弦を使う押さえ方を選ぶ
+        shape = self.shapes([note(0, p) for p in (48, 52, 55, 60, 64)])
+        self.assertEqual(shape, {48: (5, 3), 52: (4, 2), 55: (3, 0), 60: (2, 1), 64: (1, 0)})
+
+    def test_lowest_note(self):
+        self.assertEqual(self.shapes([note(0, 40)]), {40: (6, 0)})
+
+    def test_melody_stays_in_position(self):
+        # 速いフレーズは、手の位置をあまり動かさずに弾ける場所へ割り当てる
+        notes = tab.fret([note(i * 0.15, p) for i, p in enumerate([69, 71, 72, 74, 76, 74, 72, 71])])
+        fretted = [n["fret"] for n in notes if n["fret"]]
+        self.assertLessEqual(max(fretted) - min(fretted), 4)
+
+    def test_unplayable_notes_are_dropped(self):
+        # ギターより低い音は載せず、同時に7つ以上の音は弱いものから捨てる
+        self.assertEqual(tab.fret([note(0, 30)]), [])
+        chord = [note(0, p, amplitude=0.9 - k * 0.05) for k, p in enumerate((40, 45, 50, 55, 59, 64, 69))]
+        result = tab.fret(chord)
+        self.assertEqual(len(result), 6)
+        self.assertNotIn(69, [n["pitch"] for n in result])
+        self.assertEqual(len({n["string"] for n in result}), 6, "1本の弦に1音")
+
+    def test_strings_keep_pitch_order(self):
+        for n in tab.fret([note(0, p) for p in (43, 47, 50, 55, 59, 67)]):
+            self.assertEqual(n["pitch"], tab.TUNING[6 - n["string"]] + n["fret"])
+        result = sorted(tab.fret([note(0, p) for p in (43, 47, 50, 55, 59, 67)]), key=lambda n: n["pitch"])
+        self.assertEqual([n["string"] for n in result], sorted([n["string"] for n in result], reverse=True))
+
+
+class DecodeTest(unittest.TestCase):
+    def test_notes_from_activations(self):
+        frames = 200
+        note_map, onset_map = np.zeros((frames, 88)), np.zeros((frames, 88))
+        for pitch, start, end in ((64, 20, 80), (67, 100, 160)):
+            note_map[start:end, pitch - 21] = 0.9
+            onset_map[start - 1:start + 2, pitch - 21] = [0.6, 0.95, 0.6]
+        notes = sorted(tab.decode(note_map, onset_map))
+        self.assertEqual([(a, b, p) for a, b, p, _ in notes], [(20, 80, 64), (100, 160, 67)])
+
+    def test_flat_peak(self):
+        # 発音の強さの頂上が2フレーム続いても、音を落とさない
+        note_map, onset_map = np.zeros((100, 88)), np.zeros((100, 88))
+        note_map[10:60, 43] = 0.9
+        onset_map[9:13, 43] = [0.4, 0.98, 0.98, 0.5]
+        self.assertEqual([(a, p) for a, _, p, _ in tab.decode(note_map, onset_map)], [(10, 64)])
+
+    def test_short_notes_are_dropped(self):
+        note_map, onset_map = np.zeros((100, 88)), np.zeros((100, 88))
+        note_map[10:18, 43] = 0.9
+        onset_map[9:12, 43] = [0.5, 0.9, 0.5]
+        self.assertEqual(tab.decode(note_map, onset_map), [])
+
+    def test_resample(self):
+        t = np.arange(RATE) / RATE
+        out = tab.resample(np.sin(2 * np.pi * 440 * t), RATE)
+        self.assertEqual(len(out), tab.RATE)
+        peak = np.argmax(np.abs(np.fft.rfft(out)))
+        self.assertAlmostEqual(peak * tab.RATE / len(out), 440, delta=1)
+
+
+@unittest.skipUnless(HAS_MODEL, "onnxruntime がないため")
+class TranscribeTest(unittest.TestCase):
+    def test_phrase(self):
+        audio = phrase([(0.5, [64]), (1.2, [67]), (1.9, [69]), (2.8, [43, 47, 50, 55, 59, 67])], 5)
+        result = tab.transcribe(tab.resample(audio, RATE))
+        self.assertEqual(result["tuning"], [40, 45, 50, 55, 59, 64])
+        found = {(round(n["start"], 1), n["pitch"]) for n in result["notes"]}
+        for expected in [(0.5, 64), (1.2, 67), (1.9, 69), (2.8, 43), (2.8, 47), (2.8, 55)]:
+            self.assertIn(expected, found)
+        for n in result["notes"]:
+            self.assertEqual(n["pitch"], tab.TUNING[6 - n["string"]] + n["fret"])
+            self.assertLess(n["start"], n["end"])
+
+
+class TabJobTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.library = Path(self.tmp.name)
+        self.original = separator.LIBRARY
+        separator.LIBRARY = self.library
+
+    def tearDown(self):
+        separator.LIBRARY = self.original
+        self.tmp.cleanup()
+
+    def make_song(self, stems=("guitar", "bass"), **meta):
+        import soundfile
+        folder = self.library / "song00000001"
+        (folder / "stems").mkdir(parents=True)
+        for stem in stems:
+            audio = phrase([(0.5, [64]), (1.2, [67])], 2.5) if stem == "guitar" else np.zeros(RATE)
+            soundfile.write(folder / "stems" / f"{stem}.flac", np.stack([audio, audio], 1), RATE, subtype="PCM_16")
+        song = {"id": "song00000001", "title": "テスト", "model": "htdemucs_6s", "source": "source.mp3",
+                "created": 1, "stems": list(stems), "status": "done", "progress": 100, "error": None,
+                "beats": "error", "first_beat": None, "bar_scale": 1, "chords": None, **meta}
+        (folder / "meta.json").write_text(json.dumps(song, ensure_ascii=False))
+        return folder
+
+    def wait(self, lib):
+        for _ in range(600):
+            song = lib.list()[0]
+            if song["tab"] in ("done", "error"):
+                return song
+            time.sleep(0.05)
+        self.fail("採譜が終わりません")
+
+    @unittest.skipUnless(HAS_MODEL, "onnxruntime がないため")
+    def test_transcribe(self):
+        self.make_song()
+        lib = separator.Library()
+        self.assertIsNone(lib.list()[0]["tab"], "以前の版の曲は未採譜として読み込む")
+        self.assertTrue(lib.transcribe_tab("song00000001"))
+        self.assertFalse(lib.transcribe_tab("song00000001"), "採譜中は重ねて予約できない")
+        song = self.wait(lib)
+        self.assertEqual((song["tab"], song["tab_progress"]), ("done", 100))
+        data = json.loads(lib.tab_path("song00000001").read_text())
+        found = {(round(n["start"], 1), n["pitch"]) for n in data["notes"]}
+        self.assertTrue({(0.5, 64), (1.2, 67)} <= found, found)
+
+    def test_failure(self):
+        folder = self.make_song()
+        (folder / "stems" / "guitar.flac").write_bytes(b"not audio")
+        lib = separator.Library()
+        lib.transcribe_tab("song00000001")
+        song = self.wait(lib)
+        self.assertEqual(song["tab"], "error")
+        self.assertTrue(song["tab_error"])
+        self.assertIsNone(lib.tab_path("song00000001"))
+
+    @unittest.skipUnless(HAS_MODEL, "onnxruntime がないため")
+    def test_resume_after_restart(self):
+        self.make_song(tab="processing", tab_progress=30)
+        self.assertEqual(self.wait(separator.Library())["tab"], "done", "中断された採譜は起動時にやり直す")
+
+    def test_needs_guitar(self):
+        self.make_song(stems=("bass",))
+        self.assertFalse(separator.Library().transcribe_tab("song00000001"), "ギターのステムがなければ採譜できない")
+
+
+if __name__ == "__main__":
+    unittest.main()

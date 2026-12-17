@@ -108,6 +108,10 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #lyric-now.past { color:var(--dim); }
 #lyric-next { color:var(--dim); }
 #lyrics .line:hover { text-decoration:underline; text-underline-offset:3px; }
+#tab { padding:0 20px 12px; display:flex; align-items:center; gap:12px; color:var(--dim); }
+#tab-staff { flex:1; min-width:0; height:112px; cursor:pointer; }
+#tab-side { display:flex; flex-direction:column; align-items:flex-end; gap:6px; flex:none; max-width:240px; font-size:12px; }
+#tab:has(#tab-staff[hidden]) #tab-side { flex-direction:row; align-items:center; max-width:none; font-size:inherit; }
 #lyrics-dialog { width:min(560px, 90vw); max-height:80vh; padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
 #lyrics-dialog::backdrop { background:#0009; }
 #lyrics-dialog[open] { display:flex; flex-direction:column; }

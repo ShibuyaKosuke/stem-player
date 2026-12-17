@@ -69,6 +69,10 @@ class Handler(BaseHTTPRequestHandler):
             file = library.lyrics_path(parts[2])
             if file and file.exists():
                 return self.send_body(file.read_bytes(), "application/json")
+        if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "tab":
+            file = library.tab_path(parts[2])
+            if file and file.exists():
+                return self.send_body(file.read_bytes(), "application/json")
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "chords":
             if data := library.chords(parts[2]):
                 return self.reply(data)
@@ -114,6 +118,8 @@ class Handler(BaseHTTPRequestHandler):
                 except (KeyError, ValueError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action == "transcribe" and library.transcribe(song_id):
+                return self.reply({"ok": True})
+            if action == "tab" and library.transcribe_tab(song_id):
                 return self.reply({"ok": True})
             if action == "adjust":
                 query = parse_qs(url.query)

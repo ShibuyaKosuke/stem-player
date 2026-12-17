@@ -211,7 +211,7 @@ function showKey() {
   $('key-down').disabled = key <= -MAX_KEY;
   $('key-up').disabled = key >= MAX_KEY;
 }
-function changeKey(key) { player.setKey(key); showKey(); }
+function changeKey(key) { player.setKey(key); showKey(); syncTab(); }
 
 function showBars() {
   const song = currentSong(), ready = bars.list.length > 0;
@@ -433,6 +433,114 @@ async function transcribe() {
   await refresh();
 }
 
+/* ---------- タブ譜 ----------
+   tab.py が採譜した音符を、2小節ずつのタブ譜に描く。再生位置を追いかけ、鳴っている音を目立たせる。 */
+const tab = { songId: null, data: null, hidden: false, page: null }; // hiddenは曲を切り替えても引き継ぐ
+const STRING_NAMES = ['E', 'A', 'D', 'G', 'B', 'E'];
+const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+
+/** 採譜の状態を表示し、終わっていれば結果を読み込む。 */
+async function syncTab() {
+  const song = currentSong();
+  if (!song || !player.tracks.length) return;
+  if (tab.songId !== song.id) { tab.songId = song.id; tab.data = null; tab.page = null; }
+  if (song.tab !== 'done') tab.data = null;
+  const state = song.tab ?? null;
+  $('tab-start').hidden = state != null || !song.stems.includes('guitar');
+  $('tab').hidden = state == null || tab.hidden;
+  $('tab-toggle').hidden = state == null;
+  setText('tab-toggle', tab.hidden ? 'タブ譜を表示' : 'タブ譜を隠す');
+  $('tab-staff').hidden = !tab.data?.notes.length;
+  $('tab-retry').hidden = state !== 'error';
+  $('tab-redo').hidden = !tab.data;
+  setText('tab-note', {
+    queued: 'タブ譜の採譜を待っています…',
+    processing: `ギターの音を聞き取っています… ${song.tab_progress ?? 0}%`,
+    error: `タブ譜を作れませんでした${song.tab_error ? `（${song.tab_error}）` : ''}`,
+    done: !tab.data ? '' : !tab.data.notes.length ? 'ギターの音を聞き取れませんでした。'
+      : `自動の採譜です。間違いもあります。${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
+  }[state] ?? '');
+  if (state === 'done' && !tab.data) {
+    try {
+      const data = await api(`/${song.id}/tab`);
+      if (tab.songId === song.id && !tab.data) { tab.data = data; tab.page = null; syncTab(); }
+    } catch { /* 次回の更新で再試行する */ }
+  }
+}
+
+/** 位置tを含むページ（2小節ぶん）の範囲。小節がなければ4秒ずつ。 */
+function tabPage(t) {
+  if (!bars.list.length) {
+    const start = Math.floor(t / 4) * 4;
+    return { start, end: start + 4, bars: [] };
+  }
+  const index = Math.max(0, bars.list.findLastIndex(b => b.beats[0] <= t + 0.005));
+  const first = index - index % 2;
+  const list = bars.list.slice(first, first + 2);
+  // 1小節目より前（曲の入り）は、1小節目の頭までを1ページにする
+  if (t < bars.list[0].beats[0]) return { start: 0, end: bars.list[0].beats[0], bars: [] };
+  return { start: list[0].beats[0], end: barEnd(first + list.length - 1), bars: list };
+}
+
+function drawTab() {
+  const canvas = $('tab-staff');
+  if (!tab.data || canvas.hidden || $('tab').hidden) return;
+  const scale = devicePixelRatio, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w) return;
+  if (canvas.width !== Math.round(w * scale)) canvas.width = Math.round(w * scale);
+  if (canvas.height !== Math.round(h * scale)) canvas.height = Math.round(h * scale);
+  const g = canvas.getContext('2d'), now = player.position, page = tabPage(now);
+  tab.page = page;
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const left = 26, right = w - 4, top = 18, gap = (h - top - 10) / 5;
+  const x = t => left + (t - page.start) / (page.end - page.start) * (right - left);
+  const y = string => top + (string - 1) * gap; // 1弦が上
+  // 弦と、開放弦の音の名前
+  g.font = '11px -apple-system, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let s = 1; s <= 6; s++) {
+    g.fillStyle = '#3d454e';
+    g.fillRect(left, Math.round(y(s)), right - left, 1);
+    g.fillStyle = '#9aa3ad';
+    const open = tab.data.tuning[6 - s];
+    g.fillText(open == null ? STRING_NAMES[6 - s] : NOTE_NAMES[open % 12], 10, y(s));
+  }
+  // 小節線と拍、小節番号
+  for (const bar of page.bars) {
+    g.fillStyle = '#6b7580';
+    g.fillRect(Math.round(x(bar.beats[0])), y(1), 1, y(6) - y(1) + 1);
+    g.textAlign = 'left';
+    g.fillText(bar.number, x(bar.beats[0]) + 3, 7);
+    g.fillStyle = '#2f353c';
+    for (const beat of bar.beats.slice(1)) g.fillRect(Math.round(x(beat)), y(1), 1, y(6) - y(1) + 1);
+  }
+  // 音符。弦の線を消してからフレットの数字を書く
+  g.font = '600 12px -apple-system, sans-serif';
+  g.textAlign = 'center';
+  for (const note of tab.data.notes) {
+    if (note.start < page.start - 0.01 || note.start >= page.end) continue;
+    const cx = x(note.start), cy = y(note.string), text = String(note.fret);
+    const half = g.measureText(text).width / 2 + 2;
+    const sounding = note.start <= now && now < note.end;
+    g.fillStyle = '#16191d';
+    g.fillRect(cx - half, cy - 7, half * 2, 14);
+    g.fillStyle = sounding ? '#f2b84b' : '#e8eaec';
+    g.fillText(text, cx, cy + 0.5);
+  }
+  // 再生位置
+  if (now >= page.start && now <= page.end) {
+    g.fillStyle = '#f2b84bcc';
+    g.fillRect(Math.round(x(now)), top - 9, 1.5, y(6) - top + 18);
+  }
+}
+
+async function startTab() {
+  tab.hidden = false; // 進み具合が見えるようにする
+  try { await post(selected, 'tab'); } catch (e) { alert(e.message); }
+  await refresh();
+}
+
 /* ---------- 区間リピート ---------- */
 const barEnd = i => bars.list[i + 1]?.beats[0] ?? player.duration;
 const clampIndex = i => Math.max(0, Math.min(bars.list.length - 1, i));
@@ -606,7 +714,7 @@ function render() {
 }
 
 async function refresh() {
-  try { songs = await api(''); render(); syncBars(); syncChords(); syncLyrics(); } catch { /* 次回の更新で復帰する */ }
+  try { songs = await api(''); render(); syncBars(); syncChords(); syncLyrics(); syncTab(); } catch { /* 次回の更新で復帰する */ }
 }
 async function act(id, action) {
   try { await post(id, action); } catch (e) { alert(e.message); }
@@ -667,6 +775,8 @@ async function load(song) {
   syncChords();
   lyrics.songId = null;
   syncLyrics();
+  tab.songId = null;
+  syncTab();
   drawAll();
 }
 
@@ -765,6 +875,7 @@ function frame() {
     setText('play', player.playing ? '一時停止' : '再生');
     showChords();
     showLyrics();
+    drawTab();
   }
   requestAnimationFrame(frame);
 }
@@ -802,6 +913,16 @@ for (const id of ['lyric-now', 'lyric-next']) {
     if (line) player.seek(line.start);
   };
 }
+$('tab-start').onclick = startTab;
+$('tab-retry').onclick = startTab;
+$('tab-redo').onclick = startTab;
+$('tab-toggle').onclick = () => { tab.hidden = !tab.hidden; syncTab(); };
+$('tab-staff').onpointerdown = e => {
+  if (!tab.page) return;
+  const box = $('tab-staff').getBoundingClientRect(), left = 26;
+  const ratio = Math.max(0, Math.min(1, (e.clientX - box.left - left) / (box.width - left - 4)));
+  player.seek(tab.page.start + ratio * (tab.page.end - tab.page.start));
+};
 $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {

@@ -28,6 +28,14 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 
 自動の書き起こしなので、聞き間違いや抜けがあります。
 
+### タブ譜
+
+6パートで分割した曲では、「タブ譜を起こす」を押すとギターのステムから音を聞き取り、タブ譜を自動で作ります（Basic Pitch、Mac内で処理。4分の曲で十数秒ほど）。2小節ずつ表示され、再生位置を追いかけて、鳴っている音が色付きになります。タブ譜をクリックするとその位置へ移動します。「タブ譜を隠す」で欄を非表示にできます。
+
+- チューニングはレギュラー（6弦から E A D G B E）として、左手の移動が少なく押さえやすい弦とフレットを選びます
+- 自動の採譜なので、音の抜けや余計な音があります。特に速いフレーズや歪んだ音、和音の中の音は間違いやすいところです
+- キーを変えても、タブ譜は元のキーのままです
+
 ### コード
 
 分割のあと、ステムからコードを自動で推定します（Mac内で処理）。今の4小節と次の4小節が表示され、クリックするとその位置へ移動します。キーを変えるとコード名も移調します。
@@ -46,10 +54,12 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 ## 構成
 
 - `app.py` ローカルサーバーとウィンドウ（pywebview）
-- `separator.py` ライブラリ管理と、分割・解析・書き起こしジョブの実行
+- `separator.py` ライブラリ管理と、分割・解析・書き起こし・採譜ジョブの実行
 - `lyrics.py` 歌詞の書き起こし（faster-whisper）
 - `beats.py` 拍と小節頭の検出
 - `chords.py` コードの推定
+- `tab.py` ギターのタブ譜の採譜と、弦・フレットへの割り当て
+- `models/basic_pitch/` 採譜のモデル（[Basic Pitch](https://github.com/spotify/basic-pitch)、Apache License 2.0）
 - `web/engine.js` 同期再生・リピート・速度とキーの変更・パン・カウントイン（AudioWorklet）
 - `web/chords.js` コード名の表記・移調と、小節への割り当て
 - `web/app.js` ほか 画面
@@ -58,8 +68,8 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するmacOS
 ## テスト
 
     node --test tests/*.test.mjs   # 再生エンジン（速度・キー・区間リピート・パン・カウントイン）、コードの表記
-    .venv/bin/python -m unittest discover tests   # コードの推定、解析と書き起こしのジョブ
+    .venv/bin/python -m unittest discover tests   # コードの推定、タブ譜の採譜、解析・書き起こし・採譜のジョブ
 
 ## ライセンス
 
-[MIT](LICENSE)
+[MIT](LICENSE)。`models/basic_pitch/` のモデルは Spotify の Basic Pitch のもので、Apache License 2.0（[models/basic_pitch/LICENSE](models/basic_pitch/LICENSE)）です。
