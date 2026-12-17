@@ -66,9 +66,8 @@ class Handler(BaseHTTPRequestHandler):
             if file and file.exists():
                 return self.send_body(file.read_bytes(), "application/json")
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "lyrics":
-            file = library.lyrics_path(parts[2])
-            if file and file.exists():
-                return self.send_body(file.read_bytes(), "application/json")
+            if data := library.lyrics(parts[2]):
+                return self.reply(data)
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "tab":
             file = library.tab_path(parts[2])
             if file and file.exists():
@@ -117,6 +116,14 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply({"ok": True})
                 except (KeyError, ValueError) as e:
                     return self.reply({"error": str(e)}, 400)
+            if action == "lyrics":
+                try:
+                    if library.edit_lyrics(song_id, self.read_json().get("lines")):
+                        return self.reply({"ok": True})
+                except (AttributeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
+            if action == "reset-lyrics" and library.reset_lyrics(song_id):
+                return self.reply({"ok": True})
             if action == "transcribe" and library.transcribe(song_id):
                 return self.reply({"ok": True})
             if action == "tab" and library.transcribe_tab(song_id):
@@ -136,6 +143,12 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.run(["open", stems if stems.exists() else folder])
                 return self.reply({"ok": True})
         self.reply({"error": "見つかりません"}, 404)
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if not 0 < length <= 2 << 20:
+            raise ValueError("送られたデータが大きすぎるか、空です")
+        return json.loads(self.rfile.read(length))
 
     def edit_chords(self, song_id, query):
         """mode: set（root, suffix, bassのコードにする）/ none（コードなし）/ reset（検出結果に戻す）"""
