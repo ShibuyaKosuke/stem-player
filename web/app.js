@@ -856,23 +856,47 @@ function showSetlists() {
   renderSongs();
 }
 
-async function saveSetlist(setlist, changes) {
-  await api(`/setlists/${setlist.id}`, { method: 'POST', body: JSON.stringify(changes) }, '/api');
-  await loadSetlists();
+let setlistQueue = Promise.resolve();
+
+/** セットリストを変える。changeは最新の内容を受け取って、送る変更（{ name } や { songs }）を返す。
+   続けて操作しても前の保存の結果から計算するよう、1つずつ順に行う。 */
+function saveSetlist(setlistId, change) {
+  const run = setlistQueue.then(async () => {
+    const latest = library.setlists.find(s => s.id === setlistId);
+    if (!latest) return;
+    const changes = change({ ...latest, songs: [...latest.songs] });
+    if (!changes) return;
+    try {
+      await api(`/setlists/${setlistId}`, { method: 'POST', body: JSON.stringify(changes) }, '/api');
+    } finally {
+      await loadSetlists(); // 失敗しても、表示を保存されている内容に合わせる
+    }
+  });
+  setlistQueue = run.catch(() => {});
+  return run;
 }
 
 /** セットリストの中で曲を動かす（step: -1で上、1で下）か、外す（step: null）。 */
 async function moveInSetlist(song, step) {
-  const setlist = currentSetlist(), list = [...setlist.songs], at = list.indexOf(song.id);
-  if (step == null) list.splice(at, 1);
-  else {
-    const to = at + step;
-    if (to < 0 || to >= list.length) return;
-    [list[at], list[to]] = [list[to], list[at]];
+  const shown = visibleSongs().map(s => s.id), at = shown.indexOf(song.id);
+  try {
+    await saveSetlist(library.setlist, setlist => {
+      const list = setlist.songs, from = list.indexOf(song.id), to = from + (step ?? 0);
+      if (from < 0 || to < 0 || to >= list.length) return null;
+      if (step == null) list.splice(from, 1);
+      else [list[from], list[to]] = [list[to], list[from]];
+      return { songs: list };
+    });
+  } catch (e) { alert(e.message); }
+  // キーボードで続けて操作できるよう、フォーカスを置き直す
+  const find = (id, tool) => $('songs').querySelector(tool ? `[data-tool="${tool}"][data-for="${id}"]` : `[data-song="${id}"]`);
+  if (step != null) {
+    const same = find(song.id, step < 0 ? 'up' : 'down');
+    (same && !same.disabled ? same : find(song.id))?.focus();
+  } else {
+    const next = visibleSongs()[Math.min(at, visibleSongs().length - 1)];
+    (next ? find(next.id) : $('setlist')).focus();
   }
-  try { await saveSetlist(setlist, { songs: list }); } catch (e) { alert(e.message); }
-  const buttons = $('songs').querySelectorAll(`[data-tool="${step == null ? 'remove' : step < 0 ? 'up' : 'down'}"][data-for="${song.id}"]`);
-  buttons[0]?.focus(); // 続けて動かせるように
 }
 
 /** 名前を入れる画面。fieldsは [{ label, value }]（1つか2つ）。保存なら値の配列、キャンセルならnullを返す。 */
@@ -919,7 +943,7 @@ function newSetlist(addSong = null) {
 
 function renameSetlist() {
   const setlist = currentSetlist();
-  askNames('セットリストの名前を変更', [{ label: '名前', value: setlist.name }], ([name]) => saveSetlist(setlist, { name }));
+  askNames('セットリストの名前を変更', [{ label: '名前', value: setlist.name }], ([name]) => saveSetlist(setlist.id, () => ({ name })));
 }
 
 async function deleteSetlist() {
@@ -942,12 +966,17 @@ function openSongSetlists() {
       box.type = 'checkbox';
       box.checked = setlist.songs.includes(song.id);
       box.onchange = async () => {
-        const list = setlist.songs.filter(id => id !== song.id);
-        if (box.checked) list.push(song.id); // 最後に入れる
-        try { await saveSetlist(setlist, { songs: list }); setText('setlists-error', ''); } catch (e) {
-          setText('setlists-error', e.message);
-          box.checked = !box.checked;
-        }
+        const checked = box.checked;
+        try {
+          await saveSetlist(setlist.id, latest => {
+            const list = latest.songs.filter(id => id !== song.id);
+            if (checked) list.push(song.id); // 最後に入れる
+            return { songs: list };
+          });
+          setText('setlists-error', '');
+        } catch (e) { setText('setlists-error', e.message); }
+        render(); // 保存された内容に合わせる
+        $('setlists-checks').querySelectorAll('input')[library.setlists.findIndex(s => s.id === setlist.id)]?.focus();
       };
       label.append(box, document.createTextNode(`${setlist.name}（${setlist.songs.length}曲）`));
       li.append(label);
@@ -973,7 +1002,7 @@ function renderSongs() {
   const state = JSON.stringify([songs, selected, library]);
   if (state === listed) return; // 毎秒作り直すとクリックが消える（setText参照）
   listed = state;
-  const focused = document.activeElement?.dataset?.song;
+  const { song: focused, tool: focusedTool, for: focusedFor } = document.activeElement?.dataset ?? {};
   const list = visibleSongs(), setlist = currentSetlist();
   if (!list.length && songs.length) {
     const li = document.createElement('li');
@@ -1023,6 +1052,7 @@ function renderSongs() {
     return li;
   }));
   if (focused) document.querySelector(`[data-song="${focused}"]`)?.focus();
+  if (focusedTool) $('songs').querySelector(`[data-tool="${focusedTool}"][data-for="${focusedFor}"]`)?.focus();
 }
 
 function say(text, ...actions) {
@@ -1286,7 +1316,7 @@ $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
-  if (e.target.matches('#search, #name-dialog *, #setlists-dialog *')) return; // 文字入力や、名前・セットリストの画面の操作の邪魔をしない
+  if (e.target.closest('aside, #name-dialog, #setlists-dialog')) return; // 曲の一覧や名前・セットリストの画面の操作の邪魔をしない
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
@@ -1301,7 +1331,10 @@ addEventListener('keydown', e => {
   e.preventDefault();
 });
 // ボタンにフォーカスがあるとき、スペースのkeyupでclickも発火するのを防ぐ
-addEventListener('keyup', e => { if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open) e.preventDefault(); });
+addEventListener('keyup', e => {
+  if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open
+    && !e.target.closest('aside, #name-dialog, #setlists-dialog')) e.preventDefault();
+});
 
 addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });

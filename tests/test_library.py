@@ -75,7 +75,9 @@ class LibraryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.lib.update_setlist(setlist["id"], songs=songs)
         self.assertFalse(self.lib.update_setlist("nothing", name="x"))
-        self.assertEqual(self.lib.list_setlists()[0]["songs"], [])
+        with self.assertRaises(ValueError):  # 曲の指定がおかしければ、名前も変えない
+            self.lib.update_setlist(setlist["id"], name="新しい名前", songs=["nothing"])
+        self.assertEqual(self.lib.list_setlists()[0], {"id": setlist["id"], "name": "ライブ", "songs": []})
 
     def test_deleting_a_song_removes_it_from_setlists(self):
         setlist = self.lib.create_setlist("ライブ")

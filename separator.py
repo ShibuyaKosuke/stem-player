@@ -274,12 +274,15 @@ class Library:
             setlist = next((s for s in self.setlists if s["id"] == setlist_id), None)
             if not setlist:
                 return False
+            # 両方を確かめてから変える（片方だけ変わったまま残らないように）
             if name is not None:
-                setlist["name"] = self._setlist_name(name)
+                name = self._setlist_name(name)
+            if songs is not None and (not isinstance(songs, list) or len(set(songs)) != len(songs)
+                                      or any(i not in self.songs for i in songs)):
+                raise ValueError("曲の指定が正しくありません")
+            if name is not None:
+                setlist["name"] = name
             if songs is not None:
-                if (not isinstance(songs, list) or len(set(songs)) != len(songs)
-                        or any(i not in self.songs for i in songs)):
-                    raise ValueError("曲の指定が正しくありません")
                 setlist["songs"] = list(songs)
             self._save_setlists()
         return True
