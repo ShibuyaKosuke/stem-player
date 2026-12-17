@@ -521,8 +521,8 @@ class Library:
             "--filename", "{stem}.{ext}", "-o", str(work),
             str(folder / song["source"]),
         ]
-        if gpu := device():
-            command[2:2] = ["-d", gpu]
+        # 指定しないとDemucsはCUDAがあれば使うので、CPUのときも明示する（STEM_PLAYER_CPU で確実にCPUにできるように）
+        command[2:2] = ["-d", device() or "cpu"]
         with self.lock:
             if song["id"] not in self.songs:
                 raise RuntimeError("削除されました")
