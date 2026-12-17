@@ -57,6 +57,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/songs":
             return self.reply(library.list())
         parts = path.strip("/").split("/")
+        if path == "/api/setlists":
+            return self.reply(library.list_setlists())
         if len(parts) == 5 and parts[:2] == ["api", "songs"] and parts[3] == "stems":
             file = library.stem_path(parts[2], parts[4])
             if file and file.exists():
@@ -102,8 +104,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.reply({"error": str(e)}, 400)
             return self.reply(song, 201)
+        if parts[:2] == ["api", "setlists"]:
+            return self.setlist_action(parts[2:])
         if len(parts) == 4 and parts[:2] == ["api", "songs"]:
             song_id, action = unquote(parts[2]), parts[3]
+            if action == "rename":
+                try:
+                    body = self.read_json()
+                    if library.rename(song_id, body["title"], body.get("artist", "")):
+                        return self.reply({"ok": True})
+                except (AttributeError, KeyError, TypeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
             if action == "retry" and library.retry(song_id):
                 return self.reply({"ok": True})
             if action == "analyze" and library.analyze(song_id):
@@ -143,6 +154,23 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.run(["open", stems if stems.exists() else folder])
                 return self.reply({"ok": True})
         self.reply({"error": "見つかりません"}, 404)
+
+    def setlist_action(self, rest):
+        """POST /api/setlists（作る）、/api/setlists/<id>（名前・曲を変える）、/api/setlists/<id>/delete"""
+        try:
+            if not rest:
+                return self.reply(library.create_setlist(self.read_json().get("name")), 201)
+            setlist_id = unquote(rest[0])
+            if rest[1:] == ["delete"]:
+                if library.delete_setlist(setlist_id):
+                    return self.reply({"ok": True})
+            elif len(rest) == 1:
+                body = self.read_json()
+                if library.update_setlist(setlist_id, body.get("name"), body.get("songs")):
+                    return self.reply({"ok": True})
+        except (AttributeError, TypeError, ValueError) as e:
+            return self.reply({"error": str(e)}, 400)
+        return self.reply({"error": "見つかりません"}, 404)
 
     def read_json(self):
         length = int(self.headers.get("Content-Length") or 0)

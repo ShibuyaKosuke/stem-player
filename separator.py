@@ -28,6 +28,7 @@ class Library:
         LIBRARY.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.songs = {}
+        self.setlists = []  # [{ id, name, songs: [曲のid（並び順）] }]
         self.pending = queue.Queue()
         self.process = None
         self.running_id = None
@@ -39,6 +40,10 @@ class Library:
         with self.lock:
             return sorted((dict(s) for s in self.songs.values()),
                           key=lambda s: s["created"], reverse=True)
+
+    def list_setlists(self):
+        with self.lock:
+            return [dict(s, songs=list(s["songs"])) for s in self.setlists]
 
     def stem_path(self, song_id, stem):
         with self.lock:
@@ -145,7 +150,7 @@ class Library:
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             raise
-        song = {"id": song_id, "title": Path(name).stem, "model": model,
+        song = {"id": song_id, "title": Path(name).stem, "artist": "", "model": model,
                 "source": source.name, "created": time.time(), "stems": [],
                 "status": "queued", "progress": 0, "error": None,
                 "beats": None, "first_beat": None, "bar_scale": 1, "chords": None,
@@ -242,10 +247,70 @@ class Library:
             self._save(song)
         return True
 
+    def rename(self, song_id, title, artist=""):
+        """曲名とアーティスト名を変える。"""
+        title, artist = str(title).strip(), str(artist or "").strip()
+        if not title or len(title) > 200 or len(artist) > 200:
+            raise ValueError("曲名は1〜200文字、アーティスト名は200文字までにしてください")
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song:
+                return False
+            song.update(title=title, artist=artist)
+            self._save(song)
+        return True
+
+    # ---- セットリスト ----
+    def create_setlist(self, name):
+        with self.lock:
+            setlist = {"id": uuid.uuid4().hex[:12], "name": self._setlist_name(name), "songs": []}
+            self.setlists.append(setlist)
+            self._save_setlists()
+            return dict(setlist, songs=[])
+
+    def update_setlist(self, setlist_id, name=None, songs=None):
+        """名前か、入っている曲（並び順のとおり）を変える。"""
+        with self.lock:
+            setlist = next((s for s in self.setlists if s["id"] == setlist_id), None)
+            if not setlist:
+                return False
+            if name is not None:
+                setlist["name"] = self._setlist_name(name)
+            if songs is not None:
+                if (not isinstance(songs, list) or len(set(songs)) != len(songs)
+                        or any(i not in self.songs for i in songs)):
+                    raise ValueError("曲の指定が正しくありません")
+                setlist["songs"] = list(songs)
+            self._save_setlists()
+        return True
+
+    def delete_setlist(self, setlist_id):
+        """セットリストを消す。中の曲は消さない。"""
+        with self.lock:
+            kept = [s for s in self.setlists if s["id"] != setlist_id]
+            if len(kept) == len(self.setlists):
+                return False
+            self.setlists = kept
+            self._save_setlists()
+        return True
+
+    def _setlist_name(self, name):
+        name = str(name or "").strip()
+        if not name or len(name) > 100:
+            raise ValueError("セットリストの名前は1〜100文字にしてください")
+        return name
+
+    def _save_setlists(self):
+        self._write(LIBRARY / "setlists.json", self.setlists)
+
     def delete(self, song_id):
         with self.lock:
             if not self.songs.pop(song_id, None):
                 return False
+            for setlist in self.setlists:  # セットリストからも外す
+                if song_id in setlist["songs"]:
+                    setlist["songs"].remove(song_id)
+                    self._save_setlists()
             if self.running_id == song_id and self.process:
                 self.process.terminate()
         folder = LIBRARY / song_id
@@ -261,6 +326,15 @@ class Library:
 
     # ---- 内部 ----
     def _load(self):
+        self._load_songs()
+        try:
+            setlists = json.loads((LIBRARY / "setlists.json").read_text())
+            self.setlists = [{"id": str(s["id"]), "name": str(s["name"]),
+                              "songs": [i for i in s["songs"] if i in self.songs]} for s in setlists]
+        except (OSError, ValueError, KeyError, TypeError):
+            self.setlists = []
+
+    def _load_songs(self):
         for meta in LIBRARY.glob("*/meta.json"):
             try:
                 song = json.loads(meta.read_text())
@@ -270,7 +344,7 @@ class Library:
                 continue
             if song["status"] in ("queued", "processing"):
                 song.update(status="error", error="前回の終了時に分割が中断されました")
-            for key, value in (("beats", None), ("first_beat", None), ("bar_scale", 1), ("chords", None),
+            for key, value in (("artist", ""), ("beats", None), ("first_beat", None), ("bar_scale", 1), ("chords", None),
                                ("lyrics", None), ("lyrics_progress", 0), ("tab", None), ("tab_progress", 0),
                                ("bass_tab", None), ("bass_tab_progress", 0)):
                 song.setdefault(key, value)

@@ -5,8 +5,8 @@ const STEMS = {
 };
 const MODELS = { htdemucs: '4パート', htdemucs_ft: '4パート高音質', htdemucs_6s: '6パート' };
 
-async function api(path, options = {}) {
-  const res = await fetch('/api/songs' + path, { ...options, headers: { 'X-Stem-Player': '1' } });
+async function api(path, options = {}, base = '/api/songs') {
+  const res = await fetch(base + path, { ...options, headers: { 'X-Stem-Player': '1' } });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || '通信に失敗しました');
   return data;
@@ -809,17 +809,187 @@ function makeRuler() {
 /* ---------- 曲リスト ---------- */
 let songs = [], selected = null, shown = null, listed = null, notice = '';
 
+/* ---------- 曲の整理（検索・並べ替え・セットリスト） ---------- */
+const library = { setlists: [], setlist: '', search: '', sort: 'new' }; // setlist: 表示中のセットリストのid（''ならすべての曲）
+
+/** 検索用に、全角・半角、大文字・小文字、カタカナ・ひらがなの違いをなくす。 */
+const fold = text => text.normalize('NFKC').toLowerCase()
+  .replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+
+const currentSetlist = () => library.setlists.find(s => s.id === library.setlist) ?? null;
+
+/** 一覧に出す曲。セットリストならその並び、そうでなければ選んだ並べ方。 */
+function visibleSongs() {
+  const setlist = currentSetlist();
+  let list = setlist ? setlist.songs.map(id => songs.find(s => s.id === id)).filter(Boolean) : [...songs];
+  const words = fold(library.search).split(/\s+/).filter(Boolean);
+  if (words.length) list = list.filter(s => words.every(w => fold(`${s.title} ${s.artist ?? ''}`).includes(w)));
+  if (!setlist) {
+    const byText = key => (a, b) => (a[key] || '\uffff').localeCompare(b[key] || '\uffff', 'ja', { numeric: true })
+      || b.created - a.created;
+    list.sort({
+      new: (a, b) => b.created - a.created,
+      old: (a, b) => a.created - b.created,
+      title: byText('title'),
+      artist: (a, b) => byText('artist')(a, b) || byText('title')(a, b),
+    }[library.sort]);
+  }
+  return list;
+}
+
+async function loadSetlists() {
+  try {
+    library.setlists = await api('/setlists', {}, '/api');
+    if (library.setlist && !currentSetlist()) library.setlist = '';
+  } catch { /* 次の操作で読み直す */ }
+  showSetlists();
+}
+
+function showSetlists() {
+  const select = $('setlist');
+  const options = [new Option('すべての曲', ''), ...library.setlists.map(s => new Option(`${s.name}（${s.songs.length}曲）`, s.id))];
+  select.replaceChildren(...options);
+  select.value = library.setlist;
+  $('setlist-rename').hidden = $('setlist-delete').hidden = !library.setlist;
+  $('sort').hidden = !!library.setlist; // セットリストは自分の並び順で出す
+  listed = null;
+  renderSongs();
+}
+
+async function saveSetlist(setlist, changes) {
+  await api(`/setlists/${setlist.id}`, { method: 'POST', body: JSON.stringify(changes) }, '/api');
+  await loadSetlists();
+}
+
+/** セットリストの中で曲を動かす（step: -1で上、1で下）か、外す（step: null）。 */
+async function moveInSetlist(song, step) {
+  const setlist = currentSetlist(), list = [...setlist.songs], at = list.indexOf(song.id);
+  if (step == null) list.splice(at, 1);
+  else {
+    const to = at + step;
+    if (to < 0 || to >= list.length) return;
+    [list[at], list[to]] = [list[to], list[at]];
+  }
+  try { await saveSetlist(setlist, { songs: list }); } catch (e) { alert(e.message); }
+  const buttons = $('songs').querySelectorAll(`[data-tool="${step == null ? 'remove' : step < 0 ? 'up' : 'down'}"][data-for="${song.id}"]`);
+  buttons[0]?.focus(); // 続けて動かせるように
+}
+
+/** 名前を入れる画面。fieldsは [{ label, value }]（1つか2つ）。保存なら値の配列、キャンセルならnullを返す。 */
+function askNames(title, fields, save) {
+  const dialog = $('name-dialog');
+  setText('name-dialog-title', title);
+  setText('name-error', '');
+  ['first', 'second'].forEach((key, k) => {
+    $(`name-${key}-label`).hidden = !fields[k];
+    if (!fields[k]) return;
+    $(`name-${key}-label`).querySelector('span').textContent = fields[k].label;
+    $(`name-${key}`).value = fields[k].value ?? '';
+    $(`name-${key}`).placeholder = fields[k].placeholder ?? '';
+  });
+  $('name-form').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await save(fields.map((_, k) => $(`name-${['first', 'second'][k]}`).value));
+      dialog.close();
+    } catch (error) { setText('name-error', error.message); }
+  };
+  dialog.showModal();
+  $('name-first').select();
+}
+
+function renameSong() {
+  const song = currentSong();
+  askNames('名前を変更', [{ label: '曲名', value: song.title }, { label: 'アーティスト', value: song.artist, placeholder: 'なくてもかまいません' }],
+    async ([title, artist]) => {
+      await api(`/${song.id}/rename`, { method: 'POST', body: JSON.stringify({ title, artist }) });
+      await refresh();
+      $('title').textContent = currentSong()?.title ?? title;
+    });
+}
+
+function newSetlist(addSong = null) {
+  askNames('新しいセットリスト', [{ label: '名前', value: '', placeholder: '例: 12月のライブ' }], async ([name]) => {
+    const setlist = await api('/setlists', { method: 'POST', body: JSON.stringify({ name }) }, '/api');
+    if (addSong) await api(`/setlists/${setlist.id}`, { method: 'POST', body: JSON.stringify({ songs: [addSong.id] }) }, '/api');
+    library.setlist = setlist.id;
+    await loadSetlists();
+  });
+}
+
+function renameSetlist() {
+  const setlist = currentSetlist();
+  askNames('セットリストの名前を変更', [{ label: '名前', value: setlist.name }], ([name]) => saveSetlist(setlist, { name }));
+}
+
+async function deleteSetlist() {
+  const setlist = currentSetlist();
+  if (!confirm(`セットリスト「${setlist.name}」を削除しますか？ 中の曲は消えません。`)) return;
+  try { await api(`/setlists/${setlist.id}/delete`, { method: 'POST' }, '/api'); } catch (e) { alert(e.message); }
+  library.setlist = '';
+  await loadSetlists();
+}
+
+/** 曲を入れるセットリストを選ぶ画面。チェックを変えるとすぐ保存する。 */
+function openSongSetlists() {
+  const song = currentSong();
+  setText('setlists-error', '');
+  $('setlists-new-name').value = '';
+  const render = () => {
+    $('setlists-empty').hidden = library.setlists.length > 0;
+    $('setlists-checks').replaceChildren(...library.setlists.map(setlist => {
+      const li = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = setlist.songs.includes(song.id);
+      box.onchange = async () => {
+        const list = setlist.songs.filter(id => id !== song.id);
+        if (box.checked) list.push(song.id); // 最後に入れる
+        try { await saveSetlist(setlist, { songs: list }); setText('setlists-error', ''); } catch (e) {
+          setText('setlists-error', e.message);
+          box.checked = !box.checked;
+        }
+      };
+      label.append(box, document.createTextNode(`${setlist.name}（${setlist.songs.length}曲）`));
+      li.append(label);
+      return li;
+    }));
+  };
+  $('setlists-create').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const setlist = await api('/setlists', { method: 'POST', body: JSON.stringify({ name: $('setlists-new-name').value }) }, '/api');
+      await api(`/setlists/${setlist.id}`, { method: 'POST', body: JSON.stringify({ songs: [song.id] }) }, '/api');
+      $('setlists-new-name').value = '';
+      setText('setlists-error', '');
+      await loadSetlists();
+      render();
+    } catch (error) { setText('setlists-error', error.message); }
+  };
+  render();
+  $('setlists-dialog').showModal();
+}
+
 function renderSongs() {
-  const state = JSON.stringify([songs, selected]);
+  const state = JSON.stringify([songs, selected, library]);
   if (state === listed) return; // 毎秒作り直すとクリックが消える（setText参照）
   listed = state;
   const focused = document.activeElement?.dataset?.song;
-  $('songs').replaceChildren(...songs.map(song => {
+  const list = visibleSongs(), setlist = currentSetlist();
+  if (!list.length && songs.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = library.search ? '見つかりません。' : 'このセットリストにはまだ曲がありません。曲を開いて「セットリスト」から入れられます。';
+    $('songs').replaceChildren(li);
+    return;
+  }
+  $('songs').replaceChildren(...list.map((song, index) => {
     const li = document.createElement('li'), button = document.createElement('button');
     const title = document.createElement('b'), note = document.createElement('small');
-    title.textContent = button.title = song.title;
-    note.textContent = { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%` : '分割の準備中…',
+    title.textContent = song.title;
+    button.title = song.artist ? `${song.title} / ${song.artist}` : song.title;
+    const state = { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%` : '分割の準備中…',
       done: MODELS[song.model], error: '失敗' }[song.status];
+    note.textContent = song.artist ? `${song.artist} · ${state}` : state;
     note.className = song.status;
     button.dataset.song = song.id;
     button.setAttribute('aria-current', song.id === selected);
@@ -832,6 +1002,24 @@ function renderSongs() {
     }
     button.onclick = () => { selected = song.id; notice = ''; render(); };
     li.append(button);
+    if (setlist) { // セットリストの中での並べ替えと、外す操作
+      const tools = document.createElement('span');
+      tools.className = 'row-tools';
+      for (const [tool, text, label, step, disabled] of [
+        ['up', '↑', '上へ', -1, index === 0], ['down', '↓', '下へ', 1, index === list.length - 1],
+        ['remove', '×', 'セットリストから外す', null, false]]) {
+        const b = document.createElement('button');
+        b.textContent = text;
+        b.title = label;
+        b.setAttribute('aria-label', `「${song.title}」を${label}`);
+        b.dataset.tool = tool;
+        b.dataset.for = song.id;
+        b.disabled = disabled || !!library.search; // 絞り込み中は並びが分かりにくいので動かさない
+        b.onclick = () => moveInSetlist(song, step);
+        tools.append(b);
+      }
+      li.append(tools);
+    }
     return li;
   }));
   if (focused) document.querySelector(`[data-song="${focused}"]`)?.focus();
@@ -867,8 +1055,10 @@ async function act(id, action) {
   try { await post(id, action); } catch (e) { alert(e.message); }
   await refresh();
 }
-function remove(song) {
-  if (confirm(`「${song.title}」と分割したステムをゴミ箱に入れますか？`)) act(song.id, 'delete');
+async function remove(song) {
+  if (!confirm(`「${song.title}」と分割したステムをゴミ箱に入れますか？`)) return;
+  await act(song.id, 'delete');
+  loadSetlists(); // セットリストからも外れる
 }
 
 async function addFiles(files) {
@@ -1082,10 +1272,21 @@ $('tab-staff').onpointerdown = e => {
   const ratio = Math.max(0, Math.min(1, (e.clientX - box.left - left) / (box.width - left - 4)));
   player.seek(tab.page.start + ratio * (tab.page.end - tab.page.start));
 };
+$('rename').onclick = renameSong;
+$('song-setlists').onclick = openSongSetlists;
+$('name-cancel').onclick = () => $('name-dialog').close();
+$('setlists-close').onclick = () => $('setlists-dialog').close();
+$('setlist').onchange = () => { library.setlist = $('setlist').value; showSetlists(); };
+$('setlist-new').onclick = () => newSetlist();
+$('setlist-rename').onclick = renameSetlist;
+$('setlist-delete').onclick = deleteSetlist;
+$('search').oninput = () => { library.search = $('search').value; renderSongs(); };
+$('sort').onchange = () => { library.sort = $('sort').value; renderSongs(); };
 $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
+  if (e.target.matches('#search, #name-dialog *, #setlists-dialog *')) return; // 文字入力や、名前・セットリストの画面の操作の邪魔をしない
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
@@ -1116,5 +1317,6 @@ new ResizeObserver(() => {
 }).observe($('lanes'));
 
 refresh();
+loadSetlists();
 setInterval(refresh, 1000);
 frame();

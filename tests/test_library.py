@@ -1,0 +1,96 @@
+"""曲の整理（名前の変更・セットリスト）のテスト。実行: python3 -m unittest discover tests"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import separator  # noqa: E402
+
+
+def make_song(library, song_id, title, **meta):
+    folder = library / song_id
+    folder.mkdir(parents=True)
+    song = {"id": song_id, "title": title, "model": "htdemucs", "source": "source.mp3", "created": 1,
+            "stems": ["vocals"], "status": "done", "progress": 100, "error": None,
+            "beats": "error", "first_beat": None, "bar_scale": 1, **meta}
+    (folder / "meta.json").write_text(json.dumps(song, ensure_ascii=False))
+
+
+class LibraryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.library = Path(self.tmp.name)
+        self.original = separator.LIBRARY
+        separator.LIBRARY = self.library
+        for k, title in enumerate(("マリーゴールド", "Lemon", "夜に駆ける")):
+            make_song(self.library, f"song{k}", title)
+        self.lib = separator.Library()
+
+    def tearDown(self):
+        separator.LIBRARY = self.original
+        self.tmp.cleanup()
+
+    def song(self, song_id):
+        return next(s for s in self.lib.list() if s["id"] == song_id)
+
+    def test_rename(self):
+        self.assertEqual(self.song("song0")["artist"], "", "以前の版の曲はアーティストなし")
+        self.assertTrue(self.lib.rename("song0", "  マリーゴールド（ライブ） ", " あいみょん "))
+        self.assertEqual((self.song("song0")["title"], self.song("song0")["artist"]), ("マリーゴールド（ライブ）", "あいみょん"))
+        saved = json.loads((self.library / "song0" / "meta.json").read_text())
+        self.assertEqual((saved["title"], saved["artist"]), ("マリーゴールド（ライブ）", "あいみょん"))
+        self.assertFalse(self.lib.rename("nothing", "x"))
+        for title, artist in (("", ""), ("   ", ""), ("あ" * 201, ""), ("曲", "あ" * 201)):
+            with self.assertRaises(ValueError):
+                self.lib.rename("song0", title, artist)
+
+    def test_setlists(self):
+        setlist = self.lib.create_setlist(" 12月のライブ ")
+        self.assertEqual((setlist["name"], setlist["songs"]), ("12月のライブ", []))
+        self.assertTrue(self.lib.update_setlist(setlist["id"], songs=["song2", "song0"]))
+        self.assertTrue(self.lib.update_setlist(setlist["id"], name="年末ライブ"))
+        self.assertEqual(self.lib.list_setlists(), [{"id": setlist["id"], "name": "年末ライブ", "songs": ["song2", "song0"]}],
+                         "曲は渡した順に並ぶ")
+        # 1曲を複数のセットリストに入れられる
+        other = self.lib.create_setlist("練習中")
+        self.lib.update_setlist(other["id"], songs=["song0"])
+        self.assertEqual([s["songs"] for s in self.lib.list_setlists()], [["song2", "song0"], ["song0"]])
+        # 起動し直しても残る
+        again = separator.Library()
+        self.assertEqual(again.list_setlists(), self.lib.list_setlists())
+        self.assertTrue(self.lib.delete_setlist(other["id"]))
+        self.assertFalse(self.lib.delete_setlist(other["id"]))
+        self.assertEqual(len(self.lib.list_setlists()), 1)
+        self.assertEqual(len(self.lib.list()), 3, "セットリストを消しても曲は消えない")
+
+    def test_bad_setlist_values(self):
+        setlist = self.lib.create_setlist("ライブ")
+        for name in ("", "  ", "あ" * 101, None):
+            with self.assertRaises(ValueError):
+                self.lib.create_setlist(name)
+        for songs in (["nothing"], ["song0", "song0"], "song0"):
+            with self.assertRaises(ValueError):
+                self.lib.update_setlist(setlist["id"], songs=songs)
+        self.assertFalse(self.lib.update_setlist("nothing", name="x"))
+        self.assertEqual(self.lib.list_setlists()[0]["songs"], [])
+
+    def test_deleting_a_song_removes_it_from_setlists(self):
+        setlist = self.lib.create_setlist("ライブ")
+        self.lib.update_setlist(setlist["id"], songs=["song0", "song1"])
+        self.lib.delete("song0")
+        self.assertEqual(self.lib.list_setlists()[0]["songs"], ["song1"])
+        self.assertEqual(json.loads((self.library / "setlists.json").read_text())[0]["songs"], ["song1"])
+
+    def test_missing_songs_are_ignored_on_load(self):
+        (self.library / "setlists.json").write_text(json.dumps(
+            [{"id": "a", "name": "古い", "songs": ["song1", "gone"]}], ensure_ascii=False))
+        self.assertEqual(separator.Library().list_setlists(), [{"id": "a", "name": "古い", "songs": ["song1"]}])
+        (self.library / "setlists.json").write_text("壊れたファイル")
+        self.assertEqual(separator.Library().list_setlists(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

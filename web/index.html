@@ -18,6 +18,21 @@
     <button id="add" class="primary">曲を追加…</button>
     <input id="file" type="file" multiple hidden accept="audio/*,.mp3,.wav,.m4a,.flac,.aac,.ogg,.aif,.aiff">
   </div>
+  <div class="library-tools">
+    <div class="setlist-row">
+      <select id="setlist" aria-label="表示する曲"><option value="">すべての曲</option></select>
+      <button id="setlist-new" title="新しいセットリストを作る" aria-label="新しいセットリストを作る">＋</button>
+      <button id="setlist-rename" hidden title="このセットリストの名前を変える" aria-label="セットリストの名前を変える">✎</button>
+      <button id="setlist-delete" hidden title="このセットリストを削除する（中の曲は消えません）" aria-label="セットリストを削除する">×</button>
+    </div>
+    <input id="search" type="search" placeholder="曲名・アーティストで検索" aria-label="曲を検索" autocomplete="off" spellcheck="false">
+    <select id="sort" aria-label="曲の並べ方">
+      <option value="new">追加が新しい順</option>
+      <option value="old">追加が古い順</option>
+      <option value="title">曲名順</option>
+      <option value="artist">アーティスト順</option>
+    </select>
+  </div>
   <ul id="songs" aria-label="曲"></ul>
 </aside>
 <main>
@@ -25,6 +40,8 @@
   <section id="mixer" hidden>
     <header>
       <h1 id="title"></h1>
+      <button id="rename" title="曲名とアーティスト名を変えます">名前を変更</button>
+      <button id="song-setlists" title="この曲を入れるセットリストを選びます">セットリスト</button>
       <button id="transcribe" hidden title="ボーカルのステムから、Whisperで歌詞を書き起こします（Mac内で処理）">歌詞を書き起こす</button>
       <button id="lyrics-toggle" hidden title="歌詞の欄の表示 / 非表示を切り替えます">歌詞を隠す</button>
       <button id="tab-toggle" hidden title="ギター・ベースのタブ譜の欄の表示 / 非表示を切り替えます">タブ譜を表示</button>
@@ -138,6 +155,31 @@
       <button class="primary">保存</button>
     </div>
   </form>
+</dialog>
+<dialog id="name-dialog" aria-labelledby="name-dialog-title">
+  <form id="name-form">
+    <h2 id="name-dialog-title"></h2>
+    <label id="name-first-label"><span></span> <input id="name-first" type="text" autocomplete="off" spellcheck="false" maxlength="200"></label>
+    <label id="name-second-label"><span></span> <input id="name-second" type="text" autocomplete="off" spellcheck="false" maxlength="200"></label>
+    <p id="name-error" role="alert"></p>
+    <div class="actions">
+      <button id="name-cancel" type="button">キャンセル</button>
+      <button class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="setlists-dialog" aria-labelledby="setlists-dialog-title">
+  <div class="body">
+    <h2 id="setlists-dialog-title">セットリストに入れる</h2>
+    <p id="setlists-empty">セットリストはまだありません。下で作れます。</p>
+    <ul id="setlists-checks"></ul>
+    <form id="setlists-create">
+      <input id="setlists-new-name" type="text" placeholder="新しいセットリストの名前" aria-label="新しいセットリストの名前" autocomplete="off" maxlength="100">
+      <button>作って入れる</button>
+    </form>
+    <p id="setlists-error" role="alert"></p>
+    <div class="actions"><button id="setlists-close" class="primary">閉じる</button></div>
+  </div>
 </dialog>
 <div id="drop" hidden>ここにドロップして追加</div>
 <script src="chords.js"></script>
