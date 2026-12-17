@@ -39,6 +39,35 @@ def start(command, env=None, **options):
     return subprocess.Popen([python(), *command], env=env, **options)
 
 
+# 著作権保護（DRM）付きの音声。拡張子（iTunes Store の旧保護付き・Apple Music の曲、Audible）と、
+# ffprobe が報告するストリームの形式（FairPlay の drms など、暗号化されたもの）で見分ける
+DRM_SUFFIXES = {".m4p", ".aa", ".aax"}
+DRM_TAGS = {"drms", "drmi", "enca", "encv"}
+DRM_MESSAGE = ("著作権保護（DRM）付きのファイルは分割できません。CDから取り込んだ曲や、"
+               "保護のない形式で購入した曲（iTunes Storeの.m4aなど）を使ってください")
+
+
+def is_protected(path):
+    """著作権保護（DRM）付きの音声か。ffprobeがなければ拡張子だけで見分ける。"""
+    path = Path(path)
+    if path.suffix.lower() in DRM_SUFFIXES:
+        return True
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return False
+    try:
+        result = subprocess.run(
+            [ffprobe, "-v", "warning", "-show_entries", "stream=codec_tag_string", "-of", "json", str(path)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}))
+        streams = json.loads(result.stdout or "{}").get("streams", [])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+    tags = {str(s.get("codec_tag_string", "")).lower() for s in streams}
+    # WMAの保護は、ffprobeが「DRM protected stream detected」と警告する
+    return bool(tags & DRM_TAGS) or "drm protected" in result.stderr.lower()
+
+
 def device():
     """Demucsの分割に使うGPU。Apple シリコンならMPS、NVIDIAのGPUとGPU用のPyTorchがあればCUDA、なければCPU（None）。"""
     if os.environ.get("STEM_PLAYER_CPU"):
@@ -166,6 +195,8 @@ class Library:
         if model not in MODELS:
             raise ValueError("不明なモデルです")
         name = Path(filename).name
+        if Path(name).suffix.lower() in DRM_SUFFIXES:  # 受け取る前に断る
+            raise ValueError(DRM_MESSAGE)
         song_id = uuid.uuid4().hex[:12]
         folder = LIBRARY / song_id
         folder.mkdir()
@@ -178,6 +209,8 @@ class Library:
                         raise ValueError("ファイルの受信が途中で切れました")
                     out.write(chunk)
                     length -= len(chunk)
+            if is_protected(source):
+                raise ValueError(DRM_MESSAGE)
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             raise
