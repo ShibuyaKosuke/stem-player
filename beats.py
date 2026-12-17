@@ -20,7 +20,7 @@ def main(stems, output):
     Path(output).write_text(json.dumps({
         "beats": [round(float(t), 3) for t in beats],
         "downbeats": [round(float(t), 3) for t in downbeats],
-    }))
+    }), encoding="utf-8")
 
 
 if __name__ == "__main__":

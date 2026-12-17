@@ -194,7 +194,7 @@ def slash(low, at_bar, root):
 
 
 def main(stems, beats_file, output):
-    data = json.loads(Path(beats_file).read_text())
+    data = json.loads(Path(beats_file).read_text(encoding="utf-8"))
     result = {"key": None, "chords": []}
     files = {p.stem: p for p in Path(stems).glob("*.flac")}
     harmony = [files[s] for s in ("guitar", "piano", "other") if s in files]
@@ -202,7 +202,7 @@ def main(stems, beats_file, output):
         audio, rate = load(harmony)
         bass = load([files["bass"]])[0] if "bass" in files else None
         result = estimate(audio, bass, rate, data["beats"], data["downbeats"])
-    Path(output).write_text(json.dumps(result, ensure_ascii=False))
+    Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

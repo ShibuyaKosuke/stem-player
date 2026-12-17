@@ -1,4 +1,5 @@
 const $ = id => document.getElementById(id);
+const WINDOWS = navigator.userAgent.includes('Windows'); // 画面の言葉をOSに合わせる（Finder / エクスプローラーなど）
 const STEMS = {
   vocals: ['ボーカル', '#ef7d95'], drums: ['ドラム', '#f2b84b'], bass: ['ベース', '#6fb7e9'],
   guitar: ['ギター', '#8fce7a'], piano: ['ピアノ', '#b79cf0'], other: ['その他', '#a9b3bd'],
@@ -1086,7 +1087,7 @@ async function act(id, action) {
   await refresh();
 }
 async function remove(song) {
-  if (!confirm(`「${song.title}」と分割したステムをゴミ箱に入れますか？`)) return;
+  if (!confirm(`「${song.title}」と分割したステムを${WINDOWS ? 'ごみ箱' : 'ゴミ箱'}に入れますか？`)) return;
   await act(song.id, 'delete');
   loadSetlists(); // セットリストからも外れる
 }
@@ -1312,6 +1313,7 @@ $('setlist-rename').onclick = renameSetlist;
 $('setlist-delete').onclick = deleteSetlist;
 $('search').oninput = () => { library.search = $('search').value; renderSongs(); };
 $('sort').onchange = () => { library.sort = $('sort').value; renderSongs(); };
+if (WINDOWS) $('reveal').textContent = 'エクスプローラーで表示';
 $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {

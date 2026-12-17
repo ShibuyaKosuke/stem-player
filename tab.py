@@ -287,7 +287,7 @@ def main(source, output, name="guitar"):
     def progress(percent):
         print(f"progress {percent}", flush=True)
     result = transcribe(load(source), progress, name)
-    Path(output).write_text(json.dumps(result, ensure_ascii=False))
+    Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

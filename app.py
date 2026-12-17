@@ -12,8 +12,8 @@ from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs, unquote, urlparse
 
-# Finderから起動するとHomebrewのパスが通っていない
-os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
+if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが通っていない
+    os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
 from separator import Library  # noqa: E402
 
@@ -151,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"ok": True})
             if action == "reveal" and (folder := library.folder(song_id)):
                 stems = folder / "stems"
-                subprocess.run(["open", stems if stems.exists() else folder])
+                reveal(stems if stems.exists() else folder)
                 return self.reply({"ok": True})
         self.reply({"error": "見つかりません"}, 404)
 
@@ -189,12 +189,39 @@ class Handler(BaseHTTPRequestHandler):
         return library.edit_chords(song_id, int(query["from"][0]), int(query["to"][0]), chord, mode == "reset")
 
 
+def reveal(folder):
+    """フォルダをFinder（Windowsではエクスプローラー）で開く。"""
+    if sys.platform == "win32":
+        os.startfile(folder)
+    else:
+        subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", folder])
+
+
 def set_dock_icon():
     """実行中のプロセスはPythonなので、Dockのアイコンは自分で設定する。"""
     from AppKit import NSApplication, NSImage
     image = NSImage.alloc().initWithContentsOfFile_(str(Path(__file__).parent / "icon" / "icon.icns"))
     if image:
         NSApplication.sharedApplication().setApplicationIconImage_(image)
+
+
+def set_windows_icon():
+    """Windowsで、タスクバーにPythonではなくアプリのアイコンを出す（ウィンドウが開いてから呼ぶ）。"""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    # 64ビットではハンドルが切り詰められないよう、型を決めておく
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    hwnd = user32.FindWindowW(None, "Stem Player")
+    path = str(Path(__file__).parent / "icon" / "icon.ico")
+    for kind, size in ((0, 16), (1, 32)):  # WM_SETICON の ICON_SMALL / ICON_BIG
+        icon = user32.LoadImageW(None, path, 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
+        if hwnd and icon:
+            user32.SendMessageW(hwnd, 0x80, kind, icon)
 
 
 def main():
@@ -208,9 +235,16 @@ def main():
         else:
             import webview
             Thread(target=server.serve_forever, daemon=True).start()
-            webview.create_window("Stem Player", url, width=1180, height=760, min_size=(820, 520),
-                                  background_color="#16191d")
-            set_dock_icon()
+            if sys.platform == "win32":
+                # Pythonとは別のアプリとしてタスクバーにまとめる
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("StemPlayer.App")
+            window = webview.create_window("Stem Player", url, width=1180, height=760, min_size=(820, 520),
+                                           background_color="#16191d")
+            if sys.platform == "darwin":
+                set_dock_icon()
+            elif sys.platform == "win32":
+                window.events.shown += set_windows_icon
             webview.start()
     except KeyboardInterrupt:
         pass

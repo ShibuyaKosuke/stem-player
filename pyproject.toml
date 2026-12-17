@@ -1,7 +1,7 @@
 [project]
 name = "stem-player"
 version = "0.1.0"
-description = "Demucsで楽曲をステムに分割し、同期再生するmacOSアプリ"
+description = "Demucsで楽曲をステムに分割し、同期再生するアプリ（Mac・Windows）"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11,<3.12"
@@ -15,7 +15,13 @@ dependencies = [
     "numpy<2.3",
     "pywebview>=5.3",
     "faster-whisper==1.2.1",
+    "send2trash>=1.8",  # 削除した曲をゴミ箱（Windowsではごみ箱）に入れる
 ]
 
 [tool.uv]
+# Apple シリコンのMacとWindowsの両方で入れられる版だけを選ぶ（どちらかで入らない版に上げると uv lock が失敗する）
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
 package = false
