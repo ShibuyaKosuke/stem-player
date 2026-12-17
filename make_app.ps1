@@ -9,10 +9,6 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host "  winget install --id=astral-sh.uv -e"
     exit 1
 }
-if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-    Write-Host "ffmpeg が見つかりません。MP3 や M4A を読み込むのに使います。次で入れてください:" -ForegroundColor Yellow
-    Write-Host "  winget install --id=Gyan.FFmpeg -e"
-}
 
 uv sync
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

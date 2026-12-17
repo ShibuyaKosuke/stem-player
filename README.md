@@ -6,16 +6,15 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するア�
 
 ### Mac
 
-必要なもの: Apple シリコンの Mac（macOS 14 以降）、`brew install uv ffmpeg`
+必要なもの: Apple シリコンの Mac（macOS 14 以降）、`brew install uv`
 
     ./make_app.sh        # 「Stem Player.app」を作成（フォルダを移動したら再実行）
 
 ### Windows
 
-必要なもの: 64ビットの Windows 10 / 11。PowerShell で次を実行して uv と ffmpeg を入れる
+必要なもの: 64ビットの Windows 10 / 11。PowerShell で次を実行して uv を入れる
 
     winget install --id=astral-sh.uv -e
-    winget install --id=Gyan.FFmpeg -e
 
 `make_app.cmd` をダブルクリックすると、デスクトップとスタートメニューに「Stem Player」ができます（フォルダを移動したら再実行）。分割は CPU で行います。NVIDIA の GPU があれば、GPU 用の PyTorch を入れると分割が速くなります（Wiki の「インストール」を参照）。
 

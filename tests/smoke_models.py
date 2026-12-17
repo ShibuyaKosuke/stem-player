@@ -20,7 +20,8 @@ import soundfile
 
 library_dir = tempfile.mkdtemp(prefix="stem-player-smoke-")
 os.environ["STEM_PLAYER_LIBRARY"] = library_dir  # separatorを読み込む前に決める
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# STEM_PLAYER_APP_DIR があれば、配布用のアプリの中のコードで動かす（packaging/build_app.sh で作ったもの）
+sys.path.insert(0, os.environ.get("STEM_PLAYER_APP_DIR") or str(Path(__file__).resolve().parent.parent))
 
 import separator  # noqa: E402
 
@@ -70,6 +71,7 @@ def main():
     import torch
     print(f"{platform.platform()} {platform.machine()}, torch {torch.__version__}, numpy {np.__version__}, "
           f"GPU: {separator.device() or 'なし（CPU）'}", flush=True)
+    print(f"Python: {sys.executable}\nアプリのコード: {Path(separator.__file__).parent}", flush=True)
     lib = separator.Library()
 
     print("分割・拍・コード（6パート）", flush=True)

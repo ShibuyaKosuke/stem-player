@@ -138,10 +138,19 @@ DRM_MESSAGE = ("著作権保護（DRM）付きのファイルは分割できま�
 
 
 def is_protected(path):
-    """著作権保護（DRM）付きの音声か。ffprobeがなければ拡張子だけで見分ける。"""
+    """著作権保護（DRM）付きの音声か。拡張子と、音声の形式（PyAV で読む）で見分ける。
+    ffprobe があれば、保護付きの WMA の警告も見る。"""
     path = Path(path)
     if path.suffix.lower() in DRM_SUFFIXES:
         return True
+    try:
+        import av
+        with av.open(str(path)) as container:
+            tags = {str(s.codec_context.codec_tag).lower() for s in container.streams.audio}
+        if tags & DRM_TAGS:
+            return True
+    except Exception:
+        pass  # 開けないものは、ffprobe か、分割のときのエラーに任せる
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         return False
@@ -156,6 +165,27 @@ def is_protected(path):
     tags = {str(s.get("codec_tag_string", "")).lower() for s in streams}
     # WMAの保護は、ffprobeが「DRM protected stream detected」と警告する
     return bool(tags & DRM_TAGS) or "drm protected" in result.stderr.lower()
+
+
+def decode(source, wav):
+    """曲を、分割に使う 44.1kHz ステレオの WAV にする。PyAV（FFmpeg を同梱）で読むので、ffmpeg を別に入れなくてよい。"""
+    import av
+    import soundfile
+    try:
+        with av.open(str(source)) as container, soundfile.SoundFile(
+                str(wav), "w", samplerate=44100, channels=2, subtype="FLOAT") as out:
+            if not container.streams.audio:
+                raise ValueError("音声がありません")
+            resampler = av.AudioResampler(format="fltp", layout="stereo", rate=44100)
+            for frame in container.decode(audio=0):
+                for converted in resampler.resample(frame):
+                    out.write(converted.to_ndarray().T)
+            for converted in resampler.resample(None):
+                out.write(converted.to_ndarray().T)
+            if out.frames == 0:
+                raise ValueError("音声がありません")
+    except Exception as e:
+        raise RuntimeError("音声として読み込めませんでした。対応形式のファイルか確認してください") from e
 
 
 def device():
@@ -773,12 +803,18 @@ class Library:
         folder = LIBRARY / song["id"]
         # 作業ファイルは同期フォルダに置くと途中のものまで同期されるので、パソコンの一時フォルダに置く
         work = Path(tempfile.mkdtemp(prefix="stem-player-"))
+        source = work / "input.wav"
+        try:
+            decode(folder / song["source"], source)
+        except Exception:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
         command = [
             "-m", "demucs", "-n", song["model"], "--flac",
             # 既定のrescaleはステムごとに音量を変え、元のバランスが崩れる
             "--clip-mode", "clamp",
             "--filename", "{stem}.{ext}", "-o", str(work),
-            str(folder / song["source"]),
+            str(source),
         ]
         # 指定しないとDemucsはCUDAがあれば使うので、CPUのときも明示する（STEM_PLAYER_CPU で確実にCPUにできるように）
         command[2:2] = ["-d", device() or "cpu"]
