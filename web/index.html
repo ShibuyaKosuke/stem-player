@@ -90,6 +90,10 @@
       <ol id="tab-notes" class="sr-only" aria-label="表示中のタブ譜の音"></ol>
       <div id="tab-side">
         <span id="tab-note"></span>
+        <span id="tab-tuning-row" hidden>
+          <select id="tab-tuning" aria-label="チューニング" title="チューニング。変えると、聞き取った音を弦とフレットに割り当て直します"></select>
+          <select id="tab-capo" aria-label="カポ" title="カポの位置。フレットはカポから数えます"></select>
+        </span>
         <button id="tab-edit" hidden title="音のフレット・弦・時刻を直したり、音を足したり消したりします">タブ譜を直す</button>
         <button id="tab-start" hidden title="ステムから音を聞き取って、タブ譜を自動で作ります（Mac内で処理）">採譜する</button>
         <button id="tab-retry" hidden>もう一度採譜する</button>

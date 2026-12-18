@@ -74,6 +74,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "lyrics":
             if data := library.lyrics(parts[2]):
                 return self.reply(data)
+        if path == "/api/tunings":
+            import tab
+            return self.reply({"tunings": {i: [{"id": k, "name": name, "tuning": t} for k, (name, t) in tunings.items()]
+                                           for i, tunings in tab.TUNINGS.items()}, "max_capo": tab.MAX_CAPO})
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] in ("tab", "bass-tab"):
             if data := library.tab(parts[2], "bass" if parts[3] == "bass-tab" else "guitar"):
                 return self.reply(data)
@@ -154,6 +158,13 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if library.edit_tab(song_id, "bass" if action == "edit-bass-tab" else "guitar",
                                         self.read_json().get("notes")):
+                        return self.reply({"ok": True})
+                except (AttributeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
+            if action == "tab-tuning":
+                try:
+                    body = self.read_json()
+                    if library.retune_tab(song_id, body.get("instrument"), body.get("tuning"), body.get("capo")):
                         return self.reply({"ok": True})
                 except (AttributeError, ValueError) as e:
                     return self.reply({"error": str(e)}, 400)

@@ -321,6 +321,9 @@ class Library:
             data = json.loads(path.read_text(encoding="utf-8"))
             edits = path.with_name(f"{TABS[instrument]}_edits.json")
             notes = json.loads(edits.read_text(encoding="utf-8")) if edits.exists() else None
+        data.pop("detected", None)  # 割り当て直し用。画面には要らない
+        data.setdefault("tuning_name", "standard")  # 以前の版の結果はレギュラー・カポなし
+        data.setdefault("capo", 0)
         data["edited"] = notes is not None
         if notes is not None:
             key = lambda n: (n["start"], n["end"], n["string"], n["fret"])
@@ -337,7 +340,8 @@ class Library:
             path = self.tab_path(song_id, instrument)
             if not path or not path.exists():
                 return False
-            tuning = json.loads(path.read_text(encoding="utf-8"))["tuning"]
+            data = json.loads(path.read_text(encoding="utf-8"))
+            tuning, capo = data["tuning"], data.get("capo", 0)
             clean = []
             for note in notes:
                 try:
@@ -347,15 +351,48 @@ class Library:
                 except (KeyError, TypeError, ValueError, AttributeError):
                     raise ValueError("タブ譜の値が正しくありません")
                 if (not (0 <= start < end < 1e6) or type(string) is not int or type(fret) is not int
-                        or not 1 <= string <= len(tuning) or not 0 <= fret <= TAB_FRETS[instrument]
+                        or not 1 <= string <= len(tuning) or not 0 <= fret <= TAB_FRETS[instrument] - capo
                         or not 0 <= amplitude <= 1):
                     raise ValueError("タブ譜の値が正しくありません")
                 clean.append({"start": round(start, 3), "end": round(end, 3),
-                              "pitch": tuning[len(tuning) - string] + fret, "amplitude": round(amplitude, 3),
+                              "pitch": tuning[len(tuning) - string] + capo + fret, "amplitude": round(amplitude, 3),
                               "string": string, "fret": fret})
             clean.sort(key=lambda n: (n["start"], n["string"]))
             self._write(path.with_name(f"{TABS[instrument]}_edits.json"), clean)
         return True
+
+    def retune_tab(self, song_id, instrument, tuning_name, capo):
+        """チューニングとカポを変え、聞き取った音を弦とフレットに割り当て直す（採譜し直さない）。
+        手で直したタブ譜は捨てる。"""
+        import tab  # numpy を使うので、必要になってから読み込む
+        if instrument not in TABS:
+            raise ValueError("不明な楽器です")
+        tab.tuned(instrument, tuning_name, capo)  # 値を確かめる（正しくなければ ValueError）
+        with self.lock:
+            path = self.tab_path(song_id, instrument)
+            if not path or not path.exists():
+                return False
+            data = json.loads(path.read_text(encoding="utf-8"))
+        # 以前の版の結果には聞き取った音の一覧がないので、タブ譜の音を使う
+        detected = data.get("detected") or [{"start": n["start"], "end": n["end"], "pitch": n["pitch"],
+                                             "amplitude": n.get("amplitude", 0.5)} for n in data["notes"]]
+        notes = tab.arrange(detected, instrument, tuning_name, capo)
+        with self.lock:
+            if self.tab_path(song_id, instrument) != path:  # 割り当て中に採譜し直しが始まった
+                return False
+            self._write(path, {**data, "tuning": tab.TUNINGS[instrument][tuning_name][1], "tuning_name": tuning_name,
+                               "capo": capo, "detected": detected, "notes": notes})
+            path.with_name(f"{TABS[instrument]}_edits.json").unlink(missing_ok=True)
+        return True
+
+    def tab_setting(self, song_id, instrument):
+        """今のタブ譜のチューニングとカポ。採譜し直すときに引き継ぐ。"""
+        path = LIBRARY / song_id / f"{TABS[instrument]}.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data.get("tuning_name", "standard"), int(data.get("capo", 0))
+        except (OSError, ValueError, TypeError):
+            return "standard", 0
 
     def reset_tab(self, song_id, instrument="guitar"):
         """手で直したタブ譜を捨て、採譜した結果に戻す。"""
@@ -784,7 +821,9 @@ class Library:
                 continue
             if job in TABS.values():
                 instrument = next(i for i, k in TABS.items() if k == job)
-                self._run_with_progress(song, job, folder / "stems" / f"{instrument}.flac", "tab", instrument)
+                tuning_name, capo = self.tab_setting(song["id"], instrument)
+                self._run_with_progress(song, job, folder / "stems" / f"{instrument}.flac", "tab", instrument,
+                                        tuning_name, str(capo))
                 continue
             error, stems = None, []
             try:

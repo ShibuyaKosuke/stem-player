@@ -188,6 +188,63 @@ class TranscribeTest(unittest.TestCase):
         self.assertLess(times[-1], 30)
 
 
+class TuningTest(unittest.TestCase):
+    """チューニングとカポ。"""
+    def note(self, start, pitch, amplitude=0.8):
+        return {"start": start, "end": start + 0.4, "pitch": pitch, "amplitude": amplitude}
+
+    def test_tuned(self):
+        self.assertEqual(tab.tuned("guitar")["tuning"], tab.GUITAR["tuning"], "既定はレギュラー・カポなし")
+        capo = tab.tuned("guitar", "half_down", 2)
+        self.assertEqual((capo["tuning"], capo["frets"]), ([41, 46, 51, 56, 60, 65], 20), "開放弦はカポの位置、フレットはカポから")
+        self.assertEqual(len(tab.tuned("bass", "five")["tuning"]), 5)
+        for bad in [("guitar", "nothing", 0), ("guitar", "standard", 13), ("guitar", "standard", -1),
+                    ("guitar", "standard", 1.5), ("bass", "dadgad", 0), ("guitar", "standard", True)]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                tab.tuned(*bad)
+
+    def test_presets(self):
+        for name, tunings in tab.TUNINGS.items():
+            self.assertIn("standard", tunings)
+            self.assertEqual(tunings["standard"][1], tab.INSTRUMENTS[name]["tuning"])
+            for key, (label, tuning) in tunings.items():
+                self.assertEqual(tuning, sorted(tuning), f"{key} は低い弦から")
+                self.assertTrue(label)
+
+    def test_half_down(self):
+        # E4 は、レギュラーなら1弦の開放、半音下げなら1弦の1フレット
+        self.assertEqual(pick(tab.arrange([self.note(0, 64)])), [(1, 0)])
+        self.assertEqual(pick(tab.arrange([self.note(0, 64)], "guitar", "half_down")), [(1, 1)])
+
+    def test_drop_d(self):
+        low_d = [self.note(0, 38)]
+        self.assertEqual(tab.arrange(low_d), [], "レギュラーでは弾けない")
+        self.assertEqual(pick(tab.arrange(low_d, "guitar", "drop_d")), [(6, 0)])
+        # パワーコード（D A D）は、ドロップDなら6〜4弦の開放
+        chord = [self.note(0, 38), self.note(0, 45), self.note(0, 50)]
+        self.assertEqual(pick(tab.arrange(chord, "guitar", "drop_d")), [(4, 0), (5, 0), (6, 0)])
+
+    def test_capo(self):
+        # カポ2なら、F♯4 は1弦の「0」（カポの位置）。カポより低い音は弾けない
+        self.assertEqual(pick(tab.arrange([self.note(0, 66)], "guitar", "standard", 2)), [(1, 0)])
+        self.assertEqual(tab.arrange([self.note(0, 40)], "guitar", "standard", 2), [])
+        self.assertEqual(pick(tab.arrange([self.note(0, 86)], "guitar", "standard", 2)), [(1, 20)], "22フレットはカポから20")
+        self.assertEqual(tab.arrange([self.note(0, 87)], "guitar", "standard", 2), [], "22フレットより上は弾けない")
+
+    def test_five_string_bass(self):
+        low_b = [self.note(0, 23)]
+        self.assertEqual(tab.arrange(low_b, "bass"), [])
+        self.assertEqual(pick(tab.arrange(low_b, "bass", "five")), [(5, 0)])
+
+    def test_bass_stays_monophonic(self):
+        notes = [self.note(0, 28, 0.9), self.note(0, 40, 0.5)]  # 1オクターブ上の倍音
+        self.assertEqual(pick(tab.arrange(notes, "bass", "half_down")), [(4, 1)])
+
+
+def pick(notes):
+    return [(n["string"], n["fret"]) for n in notes]
+
+
 class TabJobTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -242,6 +299,22 @@ class TabJobTest(unittest.TestCase):
         self.assertEqual(song["tab"], "error")
         self.assertTrue(song["tab_error"])
         self.assertIsNone(lib.tab_path("song00000001"))
+
+    @unittest.skipUnless(HAS_MODEL, "onnxruntime がないため")
+    def test_retranscribe_keeps_tuning(self):
+        self.make_song()
+        lib = separator.Library()
+        lib.transcribe_tab("song00000001")
+        self.wait(lib)
+        self.assertTrue(lib.retune_tab("song00000001", "guitar", "drop_d", 1))
+        lib.transcribe_tab("song00000001")
+        for _ in range(600):
+            if lib.list()[0]["tab"] in ("done", "error"):
+                break
+            time.sleep(0.05)
+        data = lib.tab("song00000001")
+        self.assertEqual((data["tuning_name"], data["capo"]), ("drop_d", 1), "採譜し直しても、チューニングとカポを引き継ぐ")
+        self.assertTrue(data["notes"])
 
     @unittest.skipUnless(HAS_MODEL, "onnxruntime がないため")
     def test_resume_after_restart(self):
@@ -353,6 +426,41 @@ class TabEditTest(unittest.TestCase):
 
     def test_frets_match_transcriber(self):
         self.assertEqual(separator.TAB_FRETS, {k: v["frets"] for k, v in tab.INSTRUMENTS.items()})
+
+    def test_retune(self):
+        self.lib.edit_tab("song00000001", "guitar", [])
+        self.assertTrue(self.lib.retune_tab("song00000001", "guitar", "half_down", 0))
+        data = self.lib.tab("song00000001")
+        self.assertEqual((data["tuning_name"], data["capo"], data["tuning"]), ("half_down", 0, tab.TUNINGS["guitar"]["half_down"][1]))
+        self.assertEqual([(n["pitch"], n["string"], n["fret"]) for n in data["notes"]], [(64, 1, 1), (67, 1, 4)],
+                         "音の高さは変えず、割り当てだけやり直す")
+        self.assertFalse(data["edited"], "手で直したタブ譜は捨てる")
+        self.assertNotIn("detected", data, "聞き取った音の一覧は画面に送らない")
+        self.assertEqual(self.lib.tab_setting("song00000001", "guitar"), ("half_down", 0), "採譜し直すときに引き継ぐ")
+        # 以前の版の結果（detected も amplitude もない）からでも、元のチューニングに戻せる
+        saved = json.loads((self.folder / "tab.json").read_text())
+        self.assertEqual(len(saved["detected"]), 2)
+        self.assertTrue(self.lib.retune_tab("song00000001", "guitar", "standard", 3))
+        data = self.lib.tab("song00000001")
+        self.assertEqual([(n["string"], n["fret"]) for n in data["notes"]], [(2, 2), (1, 0)])
+
+    def test_retune_invalid(self):
+        for args in [("guitar", "nothing", 0), ("guitar", "standard", 13), ("piano", "standard", 0), ("guitar", "standard", "2")]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.lib.retune_tab("song00000001", *args)
+        self.assertFalse(self.lib.retune_tab("song00000001", "bass", "standard", 0), "採譜する前は変えられない")
+
+    def test_old_result_defaults(self):
+        data = self.lib.tab("song00000001")
+        self.assertEqual((data["tuning_name"], data["capo"]), ("standard", 0), "以前の版はレギュラー・カポなし")
+        self.assertEqual(self.lib.tab_setting("song00000001", "bass"), ("standard", 0), "採譜していなければ既定")
+
+    def test_edit_with_capo(self):
+        self.lib.retune_tab("song00000001", "guitar", "half_down", 2)
+        with self.assertRaises(ValueError):
+            self.lib.edit_tab("song00000001", "guitar", [{"start": 1, "end": 2, "string": 1, "fret": 21}])
+        self.assertTrue(self.lib.edit_tab("song00000001", "guitar", [{"start": 1, "end": 2, "string": 1, "fret": 0}]))
+        self.assertEqual(self.lib.tab("song00000001")["notes"][0]["pitch"], 63 + 2, "音の高さはカポのぶん上がる")
 
     def test_not_transcribed(self):
         self.assertFalse(self.lib.edit_tab("song00000001", "bass", []), "採譜する前は直せない")
