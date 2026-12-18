@@ -120,6 +120,21 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #settings-error:empty { display:none; }
 #settings-dialog .actions { display:flex; gap:8px; }
 #settings-default { margin-right:auto; }
+#sections-dialog { width:min(560px, 92vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
+#sections-dialog::backdrop { background:#0009; }
+#sections-dialog .body { display:grid; gap:12px; padding:18px 20px; }
+#sections-dialog h2 { font-size:15px; margin:0; }
+#sections-empty { margin:0; color:var(--dim); }
+#sections-list { margin:0; padding:0 0 0 1.6em; display:grid; gap:6px; max-height:50vh; overflow-y:auto; }
+#sections-list li { padding-left:4px; }
+#sections-list .row { display:flex; gap:6px; align-items:center; }
+#sections-list .name { flex:1; min-width:0; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#sections-list small { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+#sections-list .row button:not(.name) { padding:3px 8px; font-size:12px; }
+#sections-error { margin:0; color:#ff9a8c; }
+#sections-error:empty { display:none; }
+#sections-dialog .actions { display:flex; justify-content:flex-end; }
+#section { max-width:130px; }
 #name-dialog, #setlists-dialog { width:min(420px, 90vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
 #name-dialog::backdrop, #setlists-dialog::backdrop { background:#0009; }
 #name-form, #setlists-dialog .body { display:grid; gap:12px; padding:18px 20px; }

@@ -36,6 +36,35 @@ class LibraryTest(unittest.TestCase):
     def song(self, song_id):
         return next(s for s in self.lib.list() if s["id"] == song_id)
 
+    def test_sections(self):
+        self.assertEqual(self.lib.sections("song0"), [], "保存していなければ空")
+        self.assertIsNone(self.lib.sections("nothing"))
+        sections = [{"name": " サビ ", "start": 40.5, "end": 58.25}, {"name": "イントロ", "start": 0, "end": 8.0004}]
+        self.assertTrue(self.lib.save_sections("song0", sections))
+        self.assertEqual(self.lib.sections("song0"), [{"name": "イントロ", "start": 0, "end": 8.0},
+                                                      {"name": "サビ", "start": 40.5, "end": 58.25}], "始まりの順に並べる")
+        self.assertTrue((self.library / "song0" / "sections.json").exists(), "曲のフォルダに置く（同期フォルダで共有する）")
+        self.assertEqual(self.lib.sections("song1"), [], "曲ごとに別")
+        self.assertTrue(self.lib.save_sections("song0", []))
+        self.assertEqual(self.lib.sections("song0"), [])
+        self.assertFalse(self.lib.save_sections("nothing", []))
+
+    def test_sections_invalid(self):
+        good = {"name": "サビ", "start": 1, "end": 2}
+        for bad in [{**good, "name": " "}, {**good, "name": "あ" * 41}, {**good, "end": 1}, {**good, "start": -1},
+                    {**good, "start": "x"}, {"name": "サビ", "start": 1}, None, "サビ"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.lib.save_sections("song0", [bad])
+        with self.assertRaises(ValueError):
+            self.lib.save_sections("song0", [good] * (separator.MAX_SECTIONS + 1))
+        with self.assertRaises(ValueError):
+            self.lib.save_sections("song0", {"sections": []})
+        self.assertFalse((self.library / "song0" / "sections.json").exists())
+
+    def test_broken_sections_file(self):
+        (self.library / "song0" / "sections.json").write_text("{ 同期の途中")
+        self.assertEqual(self.lib.sections("song0"), [])
+
     def test_rename(self):
         self.assertEqual(self.song("song0")["artist"], "", "以前の版の曲はアーティストなし")
         self.assertTrue(self.lib.rename("song0", "  マリーゴールド（ライブ） ", " あいみょん "))
