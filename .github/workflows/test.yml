@@ -22,7 +22,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      # カバー率を lcov で書き、下の「カバー率」のジョブでまとめる
+      # カバー率を lcov で書き、下の「カバー率」のジョブでまとめる（書く先のフォルダは node が作らない）
+      - run: mkdir -p coverage
       - run: >
           node --test --experimental-test-coverage --test-coverage-include='web/**'
           --test-reporter=spec --test-reporter-destination=stdout
