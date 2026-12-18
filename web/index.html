@@ -116,6 +116,10 @@
       <span id="time">0:00 / 0:00</span>
       <button id="count-in" aria-pressed="false" title="カウントイン（C）。曲の入りで、テンポに合わせて4つ数えます">カウント</button>
       <span class="group">
+        <button id="metronome" aria-pressed="false" title="クリック（K）。拍に合わせてクリックを鳴らします。小節の1拍目は高い音です">クリック</button>
+        <input id="click-volume" type="range" min="0" max="2" step="0.05" value="1" aria-label="クリックの音量" title="クリックの音量（カウントインも）">
+      </span>
+      <span class="group">
         <button id="loop" aria-pressed="false" title="区間リピート（L）。目盛りをドラッグして区間を選べます">リピート</button>
         <span id="loop-range" hidden><input id="loop-from" type="number" aria-label="リピートの最初の小節"> 〜 <input id="loop-to" type="number" aria-label="リピートの最後の小節"> 小節</span>
       </span>

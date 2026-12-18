@@ -6,7 +6,10 @@
    打音を二重に鳴らしたり飛ばしたりしないよう、アタックを含む範囲では飛ばない。
 
    キー変更も同じ仕組みで行う。音を読む速さ (step) を変えて音程を上げ下げし、
-   それで生じた本来の位置との差を、速度変更と同じつなぎで埋める。 */
+   それで生じた本来の位置との差を、速度変更と同じつなぎで埋める。
+
+   クリック（メトロノーム）は、曲の時間軸（ideal）で拍を通り過ぎた所で鳴らす。
+   速度を変えても、リピートで戻っても、拍に合う。 */
 const RATE = 44100;
 const JUMP_FADE = 256;    // シークとリピートのつなぎ（約6ms）
 const SPLICE_FADE = 768;  // 速度変更のつなぎ（約17ms）
@@ -17,7 +20,8 @@ const RADIUS = 450;       // 飛び先を探す幅
 const MATCH = 1024;       // 波形の似かたを比べる長さ
 const GATE = 256;         // 再生・停止時のフェード
 const ONSET_FRAME = 256;
-const CLICK = 2646;       // カウントインのクリックの長さ（60ms）
+const CLICK = 2646;       // クリックの長さ（60ms）
+const ACCENT = 1760, BEAT = 1175; // 小節の1拍目と、ほかの拍のクリックの高さ（Hz）
 
 /** 位置xの値。キー変更中は位置が整数にならないので、前後の値から直線で補う。 */
 function read(samples, x) {
@@ -39,6 +43,7 @@ class StemEngine {
     this.rate = 1;
     this.step = 1; // 音を読む速さ。半音上げるごとに2^(1/12)倍
     this.loop = null;
+    this.clickVolume = 1;
     this.load([], new Uint8Array(0), 0);
   }
 
@@ -54,9 +59,34 @@ class StemEngine {
     this.fade = null;
     this.pending = null;
     this.count = null;
-    this.click = null;
+    this.clicks = []; // 鳴っているクリック { from: 鳴り始めからのサンプル数（負ならまだ）, freq }
+    this.metronome = null;
     this.loop = null;
     this.place(0);
+  }
+
+  /** クリック（メトロノーム）を鳴らす拍。beatsは { at: サンプル位置, number: 小節の何拍目か（1から） } の時刻順。
+     nullなら鳴らさない。 */
+  setMetronome(beats) {
+    this.metronome = beats?.length ? { at: Float64Array.from(beats, b => b.at), accent: beats.map(b => b.number === 1), next: 0, cursor: -1 } : null;
+  }
+
+  /** 曲の時間軸で from から rate ずつ count サンプル進む間に通る拍に、出力の at サンプル目から数えたクリックを入れる。 */
+  scheduleBeats(at, from, count) {
+    const m = this.metronome;
+    if (!m || !this.playing) return;
+    if (Math.abs(from - m.cursor) > 1) { // 移動・リピートで飛んだ。次の拍を探し直す
+      let lo = 0, hi = m.at.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (m.at[mid] < from - 0.5) lo = mid + 1; else hi = mid; }
+      m.next = lo;
+    }
+    const to = from + count * this.rate;
+    while (m.next < m.at.length && m.at[m.next] < to - 0.5) {
+      const offset = Math.max(0, Math.round((m.at[m.next] - from) / this.rate));
+      this.clicks.push({ from: -(at + offset), freq: m.accent[m.next] ? ACCENT : BEAT });
+      m.next++;
+    }
+    m.cursor = to;
   }
 
   /** 無音の状態で再生位置を決める。 */
@@ -95,7 +125,7 @@ class StemEngine {
     const { count } = this, click = count.clicks[count.next];
     const wait = ((click ? Math.min(click.at, count.end) : count.end) - count.at) / this.rate;
     if (wait < 0.5) {
-      if (click) { this.click = { from: -at, freq: click.number === 1 ? 1760 : 1175 }; count.next++; }
+      if (click) { this.clicks.push({ from: -at, freq: click.number === 1 ? ACCENT : BEAT }); count.next++; }
       else this.count = null;
       return 0;
     }
@@ -105,16 +135,17 @@ class StemEngine {
   }
 
   mixClick(left, right) {
-    const { click } = this;
-    if (!click) return;
-    for (let i = Math.max(0, -click.from); i < left.length; i++) {
-      const t = click.from + i;
-      if (t >= CLICK) break;
-      const v = 0.5 * Math.min(1, t / 40) * Math.exp(-t / 450) * Math.sin(2 * Math.PI * click.freq * t / RATE);
-      left[i] += v; right[i] += v;
+    const volume = 0.5 * this.clickVolume;
+    for (const click of this.clicks) {
+      for (let i = Math.max(0, -click.from); i < left.length; i++) {
+        const t = click.from + i;
+        if (t >= CLICK) break;
+        const v = volume * Math.min(1, t / 40) * Math.exp(-t / 450) * Math.sin(2 * Math.PI * click.freq * t / RATE);
+        left[i] += v; right[i] += v;
+      }
+      click.from += left.length;
     }
-    click.from += left.length;
-    if (click.from >= CLICK) this.click = null;
+    if (this.clicks.length) this.clicks = this.clicks.filter(c => c.from < CLICK);
   }
 
   setLoop(loop) { this.loop = loop; this.markLoop(); }
@@ -214,6 +245,7 @@ class StemEngine {
       }
       if (!this.fade && (this.rate !== 1 || this.step !== 1 || this.ideal !== this.pos)) this.splice();
       if (this.fade) count = Math.min(count, this.fade.length - this.fade.done);
+      this.scheduleBeats(at, this.ideal, count);
       this.mix(left, right, at, count);
       this.pos += count * this.step;
       this.ideal += count * this.rate;
@@ -287,6 +319,8 @@ if (typeof registerProcessor === 'function') {
         else if (data.type === 'seek') e.seek(data.at * RATE);
         else if (data.type === 'rate') e.setRate(data.rate);
         else if (data.type === 'pitch') e.setPitch(data.semitones);
+        else if (data.type === 'metronome') e.setMetronome(data.beats?.map(b => ({ ...b, at: b.at * RATE })));
+        else if (data.type === 'click-volume') e.clickVolume = data.volume;
         else if (data.type === 'loop') e.setLoop(data.loop && { start: data.loop.start * RATE, end: data.loop.end * RATE });
       };
     }
