@@ -25,3 +25,9 @@ required-environments = [
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
 package = false
+
+[tool.coverage.run]
+# テストのカバー率（CI で測って、プルリクエストにコメントする。tests/coverage_report.py）
+source = ["."]
+omit = ["tests/*", "packaging/*"]
+relative_files = true

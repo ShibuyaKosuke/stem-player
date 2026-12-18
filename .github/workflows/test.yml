@@ -22,7 +22,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: node --test tests/*.test.mjs
+      # カバー率を lcov で書き、下の「カバー率」のジョブでまとめる（書く先のフォルダは node が作らない）
+      - run: mkdir -p coverage
+      - run: >
+          node --test --experimental-test-coverage --test-coverage-include='web/**'
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=lcov --test-reporter-destination=coverage/js-node.lcov
+          tests/*.test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-web
+          path: coverage/
+          retention-days: 7
 
   python:
     name: コード・タブ譜の推定とジョブ
@@ -35,7 +46,14 @@ jobs:
       # 画面のテスト（test_ui）は Playwright がないので飛ばし、下の「画面の操作」で動かす
       - run: >
           uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with onnxruntime==1.32.0 --with av==18.1.1
-          python -m unittest discover -v tests
+          --with coverage==7.18.0
+          coverage run --data-file=coverage/.coverage.python -m unittest discover -v tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-python
+          path: coverage/
+          include-hidden-files: true
+          retention-days: 7
 
   ui:
     name: 画面の操作
@@ -45,6 +63,65 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       # テスト用のライブラリでサーバーを立て、Chromium で曲の再生・区間・タブ譜の編集・書き出し・ステージなどを操作する
+      # 画面で実行された JavaScript の行（STEM_PLAYER_JS_COVERAGE）と、サーバー側の Python の行も測る
       - run: >
           uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with av==18.1.1 --with playwright==1.66.0
-          sh -c "playwright install --with-deps chromium && python -m unittest -v tests.test_ui"
+          --with coverage==7.18.0
+          sh -c "playwright install --with-deps chromium && coverage run --data-file=coverage/.coverage.ui -m unittest -v tests.test_ui"
+        env:
+          STEM_PLAYER_JS_COVERAGE: coverage/js-browser.lcov
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-ui
+          path: coverage/
+          include-hidden-files: true
+          retention-days: 7
+
+  coverage:
+    name: カバー率
+    needs: [web, python, ui]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # main の結果（差を出すため）を読む
+      pull-requests: write   # プルリクエストにコメントする
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+      - name: main の結果と、変えたファイル
+        if: github.event_name == 'pull_request'
+        run: |
+          url=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=coverage-main&per_page=1" --jq '.artifacts[0].archive_download_url // empty')
+          if [ -n "$url" ]; then gh api "$url" > main.zip && unzip -o -q main.zip -d main; fi
+          gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --jq '.[].filename' > changed.txt
+      - name: まとめる
+        run: >
+          uv run --no-project --python 3.11 --with coverage==7.18.0
+          python tests/coverage_report.py coverage --changed changed.txt --base main/coverage.json --json coverage.json
+          | tee report.md >> "$GITHUB_STEP_SUMMARY"
+      # main の結果は、プルリクエストで差を出すために残す
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: coverage-main
+          path: coverage.json
+          retention-days: 90
+      - name: プルリクエストにコメントする（前のコメントがあれば書き換える）
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          repo="${{ github.repository }}"; number="${{ github.event.pull_request.number }}"
+          id=$(gh api --paginate "repos/$repo/issues/$number/comments" --jq '.[] | select(.body | startswith("<!-- stem-player-coverage -->")) | .id' | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$repo/issues/comments/$id" -F body=@report.md > /dev/null
+          else
+            gh api "repos/$repo/issues/$number/comments" -F body=@report.md > /dev/null
+          fi
