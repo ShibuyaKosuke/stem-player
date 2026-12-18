@@ -41,6 +41,7 @@ const player = {
   node: null, ticket: 0, tracks: [], duration: 0, position: 0, playing: false, rate: 1, key: 0,
   loop: null, // { start, end, on } 秒
   countIn: false, count: 0, // カウントインを使うか / 今カウント中の拍（0: カウント中でない）
+  metronome: false, // クリックを鳴らすか。曲を切り替えても引き継ぐ
   send(type, data = {}, transfer = []) {
     this.node?.postMessage({ type, ticket: ++this.ticket, ...data }, transfer);
   },
@@ -66,6 +67,12 @@ const player = {
     else this.send('seek', { at: this.position });
   },
   setRate(rate) { this.rate = rate; this.send('rate', { rate }); },
+  /** クリックを鳴らす拍を送る。切っているときや拍がわからないときは止める。 */
+  sendMetronome() {
+    const beats = this.metronome ? bars.list.flatMap(b => b.beats.map((at, i) => ({ at, number: i + 1 }))) : [];
+    this.send('metronome', { beats: beats.length ? beats : null });
+  },
+  setClickVolume(volume) { this.send('click-volume', { volume }); },
   setKey(key) {
     this.key = Math.max(-MAX_KEY, Math.min(MAX_KEY, key));
     this.send('pitch', { semitones: this.key });
@@ -196,6 +203,7 @@ function rebuildBars() {
   showTempo();
   setText('bar-total', `/ ${bars.list.at(-1)?.number ?? 0} 小節`);
   showBars();
+  player.sendMetronome();
   showLoop();
   if (sections.list) showSections(); // 区間の小節番号を表示し直す
   rebuildChords();
@@ -221,6 +229,9 @@ function showBars() {
   $('bars-ready').hidden = !ready;
   $('analyze').hidden = song?.beats !== 'error';
   $('count-in').disabled = !ready;
+  $('metronome').disabled = !ready;
+  $('metronome').title = ready ? 'クリック（K）。拍に合わせてクリックを鳴らします。小節の1拍目は高い音です'
+    : 'クリック（K）。拍を検出できた曲で使えます';
   setText('bars-note', ready ? '' : song?.beats === 'error' ? '小節を解析できませんでした。'
     : bars.data ? '拍を検出できない曲のため、小節は表示できません。' : '小節を解析しています…');
 }
@@ -1057,6 +1068,13 @@ function renderSectionsDialog() {
   }));
 }
 
+function toggleMetronome() {
+  if ($('metronome').disabled) return;
+  player.metronome = !player.metronome;
+  $('metronome').setAttribute('aria-pressed', player.metronome);
+  player.sendMetronome();
+}
+
 function toggleCountIn() {
   if ($('count-in').disabled) return;
   player.countIn = !player.countIn;
@@ -1596,6 +1614,7 @@ async function load(song) {
   player.duration = length / ctx.sampleRate;
   player.tracks = song.stems.map((stem, i) => makeTrack(stem, { l: findPeaks(stems[i].l), r: findPeaks(stems[i].r) }));
   player.send('load', { stems, onsets: findOnsets(stems, length), length }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
+  player.sendMetronome(); // 読み込むとエンジンの拍は消えるので送り直す
   player.setRate(player.rate);
   player.setKey(player.key);
   showKey();
@@ -1728,6 +1747,8 @@ $('section').onchange = () => {
   showLoop(); // 選択の表示を、今の区間に合わせて戻す
 };
 $('sections-close').onclick = () => $('sections-dialog').close();
+$('metronome').onclick = toggleMetronome;
+$('click-volume').oninput = () => player.setClickVolume(Number($('click-volume').value));
 $('loop').onclick = toggleLoop;
 for (const id of ['loop-from', 'loop-to']) $(id).onchange = () => typeLoop(id);
 $('speed').oninput = e => { player.setRate(+e.target.value / 100); showTempo(); };
@@ -1828,6 +1849,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'KeyL') toggleLoop();
   else if (e.code === 'KeyC') toggleCountIn();
   else if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey && sections.list?.[e.code.slice(5) - 1]) applySection(e.code.slice(5) - 1);
+  else if (e.code === 'KeyK') toggleMetronome();
   else if (e.key === 'Home' && !slider) player.seek(0);
   else return;
   e.preventDefault();
