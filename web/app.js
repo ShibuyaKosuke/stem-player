@@ -1635,6 +1635,146 @@ async function addFiles(files) {
   refresh();
 }
 
+/* ---------- ステージ ----------
+   ライブやリハーサル用の全画面。今と次のコード、今と次の歌詞の行を大きく出し、
+   フットスイッチ（ページめくり用のペダルは ←→ や PageUp / PageDown として届く）で曲を送る。 */
+const stage = { open: false, shown: null, wakeLock: null, settings: { scale: 1, show: 'both', brightness: 1 } };
+try { Object.assign(stage.settings, JSON.parse(localStorage.getItem('stage') || '{}')); } catch { /* 保存できない環境 */ }
+const saveStageSettings = () => { try { localStorage.setItem('stage', JSON.stringify(stage.settings)); } catch { /* 同上 */ } };
+
+function openStage() {
+  if (stage.open || !leaveTabEditor()) return;
+  stage.open = true;
+  stage.shown = null;
+  const el = $('stage');
+  el.hidden = false;
+  applyStageSettings();
+  el.requestFullscreen?.().catch(() => { /* 全画面にできなければ、ウィンドウいっぱいに出す */ });
+  keepAwake();
+  $('stage-play').focus();
+  showStage();
+}
+
+function closeStage() {
+  if (!stage.open) return;
+  stage.open = false;
+  $('stage').hidden = true;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  stage.wakeLock?.release().catch(() => {});
+  stage.wakeLock = null;
+  $('stage-open').focus();
+}
+
+/** 画面が暗くなったりスリープしたりしないようにする（対応している環境だけ）。 */
+async function keepAwake() {
+  if (!stage.open || stage.wakeLock || !navigator.wakeLock) return;
+  try {
+    stage.wakeLock = await navigator.wakeLock.request('screen');
+    stage.wakeLock.addEventListener('release', () => { stage.wakeLock = null; });
+  } catch { /* 許可されなければそのまま */ }
+}
+
+function applyStageSettings() {
+  const { scale, show, brightness } = stage.settings, el = $('stage');
+  el.style.setProperty('--s', scale);
+  el.style.filter = brightness < 1 ? `brightness(${brightness})` : '';
+  el.classList.toggle('chords-only', show === 'chords');
+  el.classList.toggle('lyrics-only', show === 'lyrics');
+  $('stage-show').value = show;
+  $('stage-brightness').value = String(brightness);
+  $('stage-smaller').disabled = scale <= 0.5;
+  $('stage-larger').disabled = scale >= 2;
+}
+
+function changeStage(change) {
+  Object.assign(stage.settings, change);
+  stage.settings.scale = Math.round(Math.max(0.5, Math.min(2, stage.settings.scale)) * 10) / 10;
+  saveStageSettings();
+  applyStageSettings();
+}
+
+/** 曲を送る順。曲の一覧の並び（セットリストを選んでいれば、その並び）。 */
+function stageOrder() {
+  const list = visibleSongs().filter(s => s.status === 'done');
+  return { list, at: list.findIndex(s => s.id === selected) };
+}
+
+function moveStageSong(direction) {
+  const { list, at } = stageOrder(), next = list[at + direction];
+  if (!next || !leaveTabEditor()) return;
+  if (player.playing) player.toggle();
+  selected = next.id;
+  notice = '';
+  render();
+  stage.shown = null;
+}
+
+/** 今の小節と、その後の3小節のコード。 */
+function stageBars() {
+  const list = chords.lines.flat().filter(Boolean), now = player.position + 0.005;
+  const at = Math.max(0, list.findLastIndex(bar => bar.start <= now));
+  return { bar: list[at], upcoming: list.slice(at + 1, at + 4) };
+}
+
+function showStage() {
+  if (!stage.open) return;
+  const song = currentSong(), { list, at } = stageOrder(), ready = !!song && player.tracks.length > 0;
+  const setlist = currentSetlist();
+  setText('stage-list', `${setlist ? `${setlist.name}　` : ''}${at >= 0 ? `${at + 1} / ${list.length}` : ''}`);
+  setText('stage-title', song?.title ?? '');
+  setText('stage-next', list[at + 1] ? `次: ${list[at + 1].title}` : 'これが最後の曲です');
+  setText('stage-clock', new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }));
+  setText('stage-time', ready ? `${clock(player.position)} / ${clock(player.duration)}` : '');
+  setText('stage-state', !ready ? '' : player.count ? `カウント ${player.count}` : player.playing ? '再生中' : '停止中');
+  setText('stage-play', player.playing ? '停止' : '再生');
+  $('stage-prev').disabled = at <= 0;
+  $('stage-following').disabled = at < 0 || at >= list.length - 1;
+  setText('stage-message', !song ? '曲を選んでください。' : !ready ? 'ステムを読み込んでいます…' : '');
+
+  // コード: 今の小節は大きく、今のコードを目立たせる。後の3小節は小さく
+  const { bar, upcoming } = ready ? stageBars() : {};
+  const now = player.position + 0.005;
+  const current = bar?.parts.findLast(p => p.start <= now);
+  const name = part => chordName(part.chord, chords.data.key, player.key);
+  const key = `${song?.id}:${bar?.number}:${current?.start}:${player.key}:${ready}:${chords.lines.length}`;
+  if (key !== stage.shown) {
+    stage.shown = key;
+    if (bar) {
+      const number = Object.assign(document.createElement('small'), { textContent: bar.number });
+      $('stage-bar').replaceChildren(number, ...bar.parts.map(part =>
+        Object.assign(document.createElement('span'), { textContent: name(part), className: part === current ? 'now' : '' })));
+      $('stage-upcoming').replaceChildren(...upcoming.map(next => {
+        const div = document.createElement('div');
+        div.append(Object.assign(document.createElement('small'), { textContent: next.number }), next.parts.map(name).join(' '));
+        return div;
+      }));
+    } else {
+      $('stage-bar').replaceChildren(Object.assign(document.createElement('small'), {
+        textContent: ready ? (bars.list.length ? 'コードはまだありません' : '小節がわからない曲です') : '' }));
+      $('stage-upcoming').replaceChildren();
+    }
+  }
+  // 歌詞: 今の行と次の行。間奏中は今の行を薄くする
+  const lines = ready ? lyrics.data?.lines ?? [] : [], i = lyricIndex(player.position);
+  setText('stage-lyric-now', lines[i]?.text ?? '');
+  setText('stage-lyric-next', lines[i + 1]?.text ?? (i < 0 ? lines[0]?.text ?? '' : ''));
+  $('stage-lyric-now').classList.toggle('past', !!lines[i] && player.position > lines[i].end + 1);
+}
+
+/** ステージを開いている間のキー。フットスイッチで曲を送り、再生・停止する。 */
+function stageKeydown(e) {
+  if (!stage.open || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'SELECT') return;
+  if (['ArrowRight', 'PageDown', 'ArrowDown'].includes(e.key)) moveStageSong(1);
+  else if (['ArrowLeft', 'PageUp', 'ArrowUp'].includes(e.key)) moveStageSong(-1);
+  else if (e.code === 'Space' || e.key === 'Enter') player.toggle();
+  else if (e.key === 'Escape') closeStage();
+  else if (e.key === '-' || e.key === '_') changeStage({ scale: stage.settings.scale - 0.1 });
+  else if (e.key === '+' || e.key === '=' || e.key === ';') changeStage({ scale: stage.settings.scale + 0.1 });
+  else return; // L（リピート）、K（クリック）、1〜9（保存した区間）などは、いつもの操作のまま
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+
 /* ---------- 書き出し ----------
    選んだパートを、聞いているとおりに混ぜて書き出す。音は render.js（Web Worker）で再生と同じエンジンを回して作り、
    ファイルの形式への変換と保存はアプリ側（/api/export、PyAV）で行う。 */
@@ -1906,6 +2046,7 @@ function frame() {
     showLyrics();
     drawTab();
   }
+  showStage();
   requestAnimationFrame(frame);
 }
 
@@ -1915,6 +2056,19 @@ $('rewind').onclick = () => player.seek(0);
 $('master').oninput = e => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.01);
 $('count-in').onclick = toggleCountIn;
 $('export').onclick = openExport;
+$('stage-open').onclick = openStage;
+$('stage-close').onclick = closeStage;
+$('stage-prev').onclick = () => moveStageSong(-1);
+$('stage-following').onclick = () => moveStageSong(1);
+$('stage-play').onclick = () => player.toggle();
+$('stage-smaller').onclick = () => changeStage({ scale: stage.settings.scale - 0.1 });
+$('stage-larger').onclick = () => changeStage({ scale: stage.settings.scale + 0.1 });
+// 選んだら選択から離れ、フットスイッチの←→が選択の操作にならないようにする
+$('stage-show').onchange = () => { changeStage({ show: $('stage-show').value }); $('stage-show').blur(); };
+$('stage-brightness').onchange = () => { changeStage({ brightness: Number($('stage-brightness').value) }); $('stage-brightness').blur(); };
+addEventListener('keydown', stageKeydown, true); // いつものキー操作より先に受け取る
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) closeStage(); }); // Esc で全画面をやめたとき
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
 $('export-form').onsubmit = startExport;
 $('export-cancel').onclick = cancelExport;
 $('export-dialog').oncancel = e => { e.preventDefault(); cancelExport(); };
@@ -2037,6 +2191,7 @@ addEventListener('keydown', e => {
 });
 // ボタンにフォーカスがあるとき、スペースのkeyupでclickも発火するのを防ぐ
 addEventListener('keyup', e => {
+  if (e.code === 'Space' && stage.open && e.target.tagName === 'BUTTON') return e.preventDefault(); // ステージでは、スペースは再生・停止だけ
   if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open
     && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog')) e.preventDefault();
 });
