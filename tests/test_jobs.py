@@ -1,0 +1,191 @@
+"""曲の追加から分割までの流れ（create → 順番待ち → 分割 → 拍の解析の予約）、やり直し、小節の補正のテスト。
+
+Demucs などの子プロセスは、本物の代わりに偽物（FakeProcess）を起動する。
+偽の Demucs は、進み具合（tqdm の形）を出力し、指定のフォルダにステムの FLAC を書く。
+"""
+import io
+import json
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import soundfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import separator  # noqa: E402
+
+try:
+    import av  # noqa: F401  曲の読み込み（decode）に使う
+except ImportError:
+    av = None
+
+
+def wav_bytes(seconds=1.0):
+    buffer = io.BytesIO()
+    t = np.arange(int(44100 * seconds)) / 44100
+    soundfile.write(buffer, np.stack([np.sin(2 * np.pi * 440 * t)] * 2, 1) * 0.3, 44100, format="WAV")
+    return buffer.getvalue()
+
+
+class FakeProcess:
+    """子プロセスの代わり。stdout（バイト列）と終了コードを返す。"""
+    def __init__(self, output=b"", code=0):
+        self.stdout = io.BytesIO(output)
+        self.code = code
+        self.terminated = False
+
+    def wait(self):
+        return self.code
+
+    def terminate(self):
+        self.terminated = True
+
+
+class FakeStarter:
+    """separator.start の代わり。Demucs なら fail に従って成功・失敗し、ほかのスクリプト（拍の解析など）は失敗させる。"""
+    def __init__(self):
+        self.fail = None  # None なら成功。文字列なら、そのログを出して失敗
+        self.commands = []
+
+    def __call__(self, command, env=None, **options):
+        self.commands.append(command)
+        if command[:2] != ["-m", "demucs"]:
+            process = FakeProcess(code=1)
+            if options.get("text"):  # 進み具合を行で読むジョブ（歌詞・タブ譜）
+                process.stdout = io.StringIO("失敗しました\n")
+            return process
+        if self.fail:
+            return FakeProcess(f"{self.fail}\n".encode(), 1)
+        model, work = command[command.index("-n") + 1], Path(command[command.index("-o") + 1])
+        source = Path(command[-1])
+        assert source.exists() and source.suffix == ".wav", "Demucs には WAV にしてから渡す"
+        (work / model).mkdir(parents=True)
+        for stem in ("vocals", "drums", "bass", "other"):
+            soundfile.write(work / model / f"{stem}.flac", np.zeros((4410, 2)), 44100)
+        output = b"Downloading model 50%|##  |\rSeparating track input.wav\n 25%|#   |\r 60%|### |\r100%|####|\n"
+        return FakeProcess(output)
+
+
+@unittest.skipUnless(av, "PyAV がないため")
+class JobTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.original = separator.LIBRARY
+        separator.LIBRARY = self.tmp
+        self.starter = FakeStarter()
+        patcher = mock.patch.object(separator, "start", self.starter)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        device = mock.patch.object(separator, "device", lambda: None)  # torch がなくても動くように（CPU とみなす）
+        device.start()
+        self.addCleanup(device.stop)
+        self.lib = separator.Library()
+
+    def tearDown(self):
+        separator.LIBRARY = self.original
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def add(self, name="新しい曲.wav", data=None, model="htdemucs"):
+        data = wav_bytes() if data is None else data
+        return self.lib.create(name, model, io.BytesIO(data), len(data))
+
+    def wait(self, song_id, until=lambda s: s["status"] in ("done", "error")):
+        for _ in range(400):
+            song = next((s for s in self.lib.list() if s["id"] == song_id), None)
+            if song and until(song):
+                return song
+            time.sleep(0.025)
+        self.fail(f"終わりませんでした: {song}")
+
+    def test_create_and_separate(self):
+        song = self.add("バンドの曲.wav")
+        self.assertEqual((song["title"], song["status"], song["stems"]), ("バンドの曲", "queued", []))
+        self.assertTrue((self.tmp / song["id"] / "source.wav").exists(), "元の曲を曲のフォルダに置く")
+        done = self.wait(song["id"])
+        self.assertEqual((done["status"], done["progress"], done["error"]), ("done", 100, None))
+        self.assertEqual(done["stems"], ["vocals", "drums", "bass", "other"], "決まった順に並べる")
+        for stem in done["stems"]:
+            self.assertTrue(self.lib.stem_path(song["id"], stem).exists())
+        self.assertIsNone(self.lib.stem_path(song["id"], "guitar"), "ないステムは返さない")
+        self.assertIsNone(self.lib.stem_path(song["id"], "../meta"))
+        demucs = self.starter.commands[0]
+        self.assertEqual(demucs[demucs.index("-d") + 1], "cpu", "GPU がなくてもデバイスを必ず指定する")
+        self.assertIn("clamp", demucs)
+        # 分割のあとは、拍の解析を予約する（偽物なので失敗し、コードの解析には進まない）
+        after = self.wait(song["id"], lambda s: s["beats"] == "error")
+        self.assertIsNone(after["chords"])
+        meta = json.loads((self.tmp / song["id"] / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["status"], "done", "結果を meta.json に保存する")
+
+    def test_progress(self):
+        song = {"model": "htdemucs", "progress": 0}
+        code, log = self.lib._follow(FakeProcess(b"Downloading 80%|##\rSeparating track a.wav\n 25%|#\r 60%|###\n"), song)
+        self.assertEqual((code, song["progress"]), (0, 60), "モデルのダウンロードの%は数えず、分割の%だけを数える")
+        self.assertIn("Separating track a.wav", log)
+        # htdemucs_ft は4つのモデルで順に分割するので、4回ぶんで100%
+        song = {"model": "htdemucs_ft", "progress": 0}
+        self.lib._follow(FakeProcess(b"Separating track a.wav\n100%|####\r 10%|\r 50%|##\n"), song)
+        self.assertEqual(song["progress"], 37)
+        song = {"model": "htdemucs", "progress": 0}
+        self.lib._follow(FakeProcess(b"Separating track\n100%|####\n"), song)
+        self.assertEqual(song["progress"], 99, "終わるまでは99%まで")
+
+    def test_failure_and_retry(self):
+        self.starter.fail = "Could not load file input.wav"
+        song = self.add()
+        failed = self.wait(song["id"])
+        self.assertEqual(failed["status"], "error")
+        self.assertIn("音声として読み込めませんでした", failed["error"])
+        self.assertFalse(self.lib.retry("nothing"))
+        self.starter.fail = None
+        self.assertTrue(self.lib.retry(song["id"]))
+        self.assertEqual(self.wait(song["id"])["status"], "done", "やり直すと分割する")
+        self.assertFalse(self.lib.retry(song["id"]), "終わった曲はやり直さない")
+
+    def test_other_failure_message(self):
+        self.starter.fail = "RuntimeError: out of memory"
+        song = self.wait(self.add()["id"])
+        self.assertEqual(song["error"], "分割に失敗しました: RuntimeError: out of memory", "最後のログを理由にする")
+
+    def test_not_audio(self):
+        song = self.wait(self.add("文書.mp3", b"this is not audio" * 100)["id"])
+        self.assertEqual(song["status"], "error")
+        self.assertIn("音声として読み込めませんでした", song["error"])
+        self.assertEqual(self.starter.commands, [], "読み込めなければ Demucs を動かさない")
+
+    def test_create_rejects(self):
+        with self.assertRaises(ValueError):
+            self.add(model="nothing")
+        with self.assertRaises(ValueError):
+            self.add("購入した曲.m4p")
+        with self.assertRaises(ValueError):  # 受信が途中で切れた
+            self.lib.create("曲.wav", "htdemucs", io.BytesIO(b"RIFF"), 100)
+        self.assertEqual([p for p in self.tmp.iterdir() if p.is_dir()], [], "断ったときはフォルダを残さない")
+
+    def test_adjust(self):
+        song = self.wait(self.add()["id"])
+        self.assertTrue(self.lib.adjust(song["id"], 1.25, 2))
+        song = next(s for s in self.lib.list() if s["id"] == song["id"])
+        self.assertEqual((song["first_beat"], song["bar_scale"]), (1.25, 2))
+        self.assertTrue(self.lib.adjust(song["id"], None, 1), "1小節目を自動に戻す")
+        for first, scale in ((0, 3), (-1, 1), (1e7, 1)):
+            with self.subTest(first=first, scale=scale), self.assertRaises(ValueError):
+                self.lib.adjust(song["id"], first, scale)
+        self.assertFalse(self.lib.adjust("nothing", None, 1))
+
+    def test_delete_while_queued(self):
+        first, second = self.add(), self.add()
+        self.assertTrue(self.lib.delete(second["id"]))
+        self.wait(first["id"])
+        time.sleep(0.1)
+        self.assertNotIn(second["id"], [s["id"] for s in self.lib.list()], "消した曲は分割しない")
+        self.assertFalse((self.tmp / second["id"]).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
