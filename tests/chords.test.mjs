@@ -1,11 +1,9 @@
 // コードの表記・移調と、小節への割り当てのテスト。実行: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { loadModule } from './load.mjs';
 
-const module = { exports: {} };
-new Function('module', readFileSync(new URL('../web/chords.js', import.meta.url), 'utf8'))(module);
-const { chordName, parseChord, chordLines } = module.exports;
+const { chordName, parseChord, chordLines } = loadModule('chords.js');
 const chord = (root, suffix = '', bass = null) => ({ root, suffix, bass });
 
 test('キーに合わせて♯と♭を使い分ける', () => {

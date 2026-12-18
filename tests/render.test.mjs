@@ -1,18 +1,18 @@
 // 書き出す音を作る Worker（web/render.js）のテスト。実行: node --test tests/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { load } from './load.mjs';
 
-const engine = readFileSync(new URL('../web/engine.js', import.meta.url), 'utf8');
-const worker = readFileSync(new URL('../web/render.js', import.meta.url), 'utf8');
 const RATE = 44100;
+const StemEngine = load('engine.js', { footer: 'return StemEngine;' })();
+// Worker の中と同じように、engine.js の StemEngine・RATE と postMessage が見える所で render.js を動かす
+const worker = load('render.js', { params: ['scope'], prefix: 'with (scope) { ', suffix: '\nscope.onmessage = onmessage; }' });
 
 /** Worker として動かし、送られたメッセージを返す。 */
 function render(data) {
   const messages = [];
-  const scope = { postMessage: m => messages.push(m), importScripts: () => {} };
-  const run = new Function('scope', `with (scope) { ${engine}\n${worker}\n scope.onmessage = onmessage; }`);
-  run(scope);
+  const scope = { postMessage: m => messages.push(m), importScripts: () => {}, StemEngine, RATE, onmessage: null };
+  worker(scope);
   scope.onmessage({ data });
   return messages;
 }

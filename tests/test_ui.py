@@ -4,6 +4,7 @@ Playwright がなければ飛ばす。手元で動かすとき:
   uv run --no-project --python 3.11 --with playwright --with numpy --with soundfile --with av \\
     sh -c "playwright install chromium && python -m unittest tests.test_ui"
 Chromium の代わりに手元の Chrome を使うときは、STEM_PLAYER_CHROME にその場所を入れる。
+STEM_PLAYER_JS_COVERAGE にファイルの場所を入れると、画面で実行された JavaScript の行を lcov の形で書く（CI のカバー率）。
 """
 import json
 import os
@@ -23,6 +24,7 @@ separator.LIBRARY = _empty
 os.environ.setdefault("STEM_PLAYER_SETTINGS", str(_empty / "settings.json"))
 import app  # noqa: E402
 import fixture  # noqa: E402
+import jscoverage  # noqa: E402
 
 try:
     from playwright.sync_api import sync_playwright
@@ -45,6 +47,7 @@ class UiTest(unittest.TestCase):
         cls.server.daemon_threads = True
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.url = f"http://127.0.0.1:{cls.server.server_port}/"
+        cls.coverage = jscoverage.Collector() if os.environ.get("STEM_PLAYER_JS_COVERAGE") else None
         cls.playwright = sync_playwright().start()
         options = {"args": ["--autoplay-policy=no-user-gesture-required"]}
         if os.environ.get("STEM_PLAYER_CHROME"):
@@ -57,6 +60,8 @@ class UiTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        if cls.coverage:
+            cls.coverage.write_lcov(os.environ["STEM_PLAYER_JS_COVERAGE"])
         cls.browser.close()
         cls.playwright.stop()
         cls.server.shutdown()
@@ -74,9 +79,15 @@ class UiTest(unittest.TestCase):
         self.page.on("pageerror", lambda e: self.errors.append(str(e)))
         self.dialogs = []
         self.page.on("dialog", lambda d: (self.dialogs.append(d.message), d.accept()))
+        if self.coverage:
+            self.cdp = self.page.context.new_cdp_session(self.page)
+            self.cdp.send("Profiler.enable")
+            self.cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
         self.page.goto(self.url)
 
     def tearDown(self):
+        if self.coverage:
+            self.coverage.add(self.cdp.send("Profiler.takePreciseCoverage"))
         self.page.close()
         separator.LIBRARY = self.original
         shutil.rmtree(self.tmp, ignore_errors=True)
