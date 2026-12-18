@@ -561,6 +561,51 @@ const TAB_KINDS = {
   bass: { field: 'bass_tab', path: 'bass-tab', label: 'ベース', frets: 20 },
 };
 const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+let tunings = null; // 楽器ごとの選べるチューニング { guitar: [{ id, name, tuning }] }、max_capo
+
+/** チューニングとカポの選択肢を、今の楽器・タブ譜に合わせる。 */
+async function showTuning(instrument, data) {
+  $('tab-tuning-row').hidden = !data;
+  if (!data) return;
+  if (!tunings) {
+    try { tunings = await api('/tunings', {}, '/api'); } catch { return; }
+  }
+  const list = tunings.tunings[instrument], select = $('tab-tuning'), capo = $('tab-capo');
+  if (select.dataset.instrument !== instrument) {
+    select.dataset.instrument = instrument;
+    select.replaceChildren(...list.map(t => Object.assign(document.createElement('option'), {
+      value: t.id, textContent: `${t.name}（${t.tuning.map(n => NOTE_NAMES[n % 12]).join(' ')}）` })));
+  }
+  if (!capo.options.length) {
+    capo.replaceChildren(...Array.from({ length: tunings.max_capo + 1 }, (_, n) =>
+      Object.assign(document.createElement('option'), { value: n, textContent: n ? `カポ ${n}` : 'カポなし' })));
+  }
+  select.value = data.tuning_name ?? 'standard';
+  capo.value = data.capo ?? 0;
+}
+
+/** チューニングかカポを変え、弦とフレットを割り当て直す。 */
+async function retuneTab() {
+  const song = currentSong(), instrument = tab.instrument, data = tab.loaded[instrument];
+  if (!song || !data) return;
+  const body = { instrument, tuning: $('tab-tuning').value, capo: Number($('tab-capo').value) };
+  if (data.edited && !confirm('チューニングやカポを変えると、弦とフレットを割り当て直すので、手で直したタブ譜は消えます。よろしいですか？')) {
+    showTuning(instrument, data);
+    return;
+  }
+  try {
+    await api(`/${song.id}/tab-tuning`, { method: 'POST', body: JSON.stringify(body) });
+  } catch (e) { alert(e.message); showTuning(instrument, data); return; }
+  delete tab.loaded[instrument];
+  syncTab();
+}
+
+/** チューニングとカポの説明（レギュラー・カポなしなら空）。 */
+function tuningNote(data) {
+  const name = tunings?.tunings[tab.instrument]?.find(t => t.id === data.tuning_name)?.name;
+  const parts = [data.tuning_name && data.tuning_name !== 'standard' ? name : '', data.capo ? `カポ${data.capo}` : ''].filter(Boolean);
+  return parts.length ? `（${parts.join('・')}）` : '';
+}
 
 /** 採譜の状態を表示し、終わっていれば結果を読み込む。 */
 async function syncTab() {
@@ -595,6 +640,7 @@ async function syncTab() {
   $('tab-retry').hidden = state !== 'error';
   $('tab-redo').hidden = !data;
   $('tab-edit').hidden = !data;
+  showTuning(instrument, data);
   const error = song[`${field}_error`];
   setText('tab-note', {
     null: `${label}のタブ譜はまだありません。`,
@@ -602,7 +648,7 @@ async function syncTab() {
     processing: `${label}の音を聞き取っています… ${song[`${field}_progress`] ?? 0}%`,
     error: `${label}のタブ譜を作れませんでした${error ? `（${error}）` : ''}`,
     done: !data ? '' : !data.notes.length ? (data.edited ? `${label}の音をすべて消しました。` : `${label}の音を聞き取れませんでした。`)
-      : `${data.edited ? '手で直したタブ譜です。' : '自動の採譜です。間違いもあります。'}${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
+      : `${data.edited ? '手で直したタブ譜です。' : '自動の採譜です。間違いもあります。'}${tuningNote(data)}${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
   }[state] ?? '');
   if (state === 'done' && !data) {
     try {
@@ -825,8 +871,9 @@ function undoTab() {
   selectTabNote(last.draft[last.index] ?? null);
 }
 
-const tabTuning = () => tab.data.tuning;
-const tabFrets = () => TAB_KINDS[tab.editing.instrument].frets;
+/** 弦とフレットから音の高さを出すときの開放弦（カポの位置の音）と、カポから数えたフレットの数。 */
+const tabTuning = () => tab.data.tuning.map(t => t + (tab.data.capo ?? 0));
+const tabFrets = () => TAB_KINDS[tab.editing.instrument].frets - (tab.data.capo ?? 0);
 const tabGridNow = () => tabGrid(bars.list.flatMap(b => b.beats), player.duration);
 
 /** 時刻tの、string弦に音を足す。同じ時刻・同じ弦の音があれば、それを選ぶだけ。 */
@@ -1811,6 +1858,8 @@ $('tab-staff').ondblclick = e => {
 };
 $('tab-staff').onkeydown = tabKeydown;
 $('tab-edit').onclick = startTabEdit;
+$('tab-tuning').onchange = retuneTab;
+$('tab-capo').onchange = retuneTab;
 $('tab-save').onclick = saveTab;
 $('tab-cancel').onclick = () => { if (leaveTabEditor()) $('tab-edit').focus(); };
 $('tab-revert').onclick = revertTab;

@@ -1,13 +1,16 @@
 """ギターやベースのステムから音符を採譜し、弦とフレットに割り当てたタブ譜をJSONに書き出す。
 
-使い方: python tab.py <ステムのFLAC> <出力JSON> [guitar|bass]（省略するとguitar）
+使い方: python tab.py <ステムのFLAC> <出力JSON> [guitar|bass] [チューニング] [カポ]
+（省略するとguitar、レギュラーチューニング、カポなし。チューニングは TUNINGS の名前）
 進捗は「progress 数字」の行で標準出力に出す。
 
 採譜には Basic Pitch（Spotify、Apache License 2.0）の学習済みモデルを使う（models/basic_pitch）。
 音符の取り出し（decode）は Basic Pitch の note_creation.py を元に numpy だけで書き直したもの。
 
-出力: { instrument, tuning: [各弦の開放弦の音（いちばん低い弦から）], notes: [{ start, end, pitch, string, fret }] }
-pitchはMIDI番号、stringは1（いちばん高い弦）〜弦の数（いちばん低い弦）。
+出力: { instrument, tuning: [各弦の開放弦の音（いちばん低い弦から。カポなし）], tuning_name, capo,
+       detected: [{ start, end, pitch, amplitude }]（聞き取った音すべて。チューニングを変えたときに割り当て直す）,
+       notes: [{ start, end, pitch, string, fret }] }
+pitchはMIDI番号、stringは1（いちばん高い弦）〜弦の数（いちばん低い弦）、fretはカポからの数え方。
 """
 import itertools
 import json
@@ -41,6 +44,27 @@ INSTRUMENTS = {
     "bass": {"tuning": [28, 33, 38, 43], "frets": 20, "most_notes": 1},             # E1 A1 D2 G2
 }
 GUITAR = INSTRUMENTS["guitar"]
+# 選べるチューニング（いちばん低い弦から）。名前: (表示名, 開放弦の音)
+TUNINGS = {
+    "guitar": {
+        "standard": ("レギュラー", [40, 45, 50, 55, 59, 64]),
+        "half_down": ("半音下げ", [39, 44, 49, 54, 58, 63]),
+        "whole_down": ("全音下げ", [38, 43, 48, 53, 57, 62]),
+        "drop_d": ("ドロップD", [38, 45, 50, 55, 59, 64]),
+        "drop_c_sharp": ("ドロップC♯", [37, 44, 49, 54, 58, 63]),
+        "drop_c": ("ドロップC", [36, 43, 48, 53, 57, 62]),
+        "open_g": ("オープンG", [38, 43, 50, 55, 59, 62]),
+        "open_d": ("オープンD", [38, 45, 50, 54, 57, 62]),
+        "dadgad": ("DADGAD", [38, 45, 50, 55, 57, 62]),
+    },
+    "bass": {
+        "standard": ("4弦 レギュラー", [28, 33, 38, 43]),
+        "half_down": ("4弦 半音下げ", [27, 32, 37, 42]),
+        "drop_d": ("4弦 ドロップD", [26, 33, 38, 43]),
+        "five": ("5弦（B E A D G）", [23, 28, 33, 38, 43]),
+    },
+}
+MAX_CAPO = 12
 TUNING, FRETS = GUITAR["tuning"], GUITAR["frets"]
 CHORD_GAP = 0.035                       # これより近い発音は同時に弾いたとみなす
 MIN_AMPLITUDE = 0.35                    # これより弱い音はタブ譜に載せない（倍音や余韻の誤検出が多い）
@@ -265,28 +289,48 @@ def monophonic(notes):
     return out
 
 
-def transcribe(audio, progress=lambda percent: None, name="guitar"):
-    instrument = INSTRUMENTS[name]
+def tuned(name, tuning_name="standard", capo=0):
+    """チューニングとカポを反映した楽器。開放弦はカポの位置の音、フレットはカポから数える。"""
+    if tuning_name not in TUNINGS[name] or type(capo) is not int or not 0 <= capo <= MAX_CAPO:
+        raise ValueError("チューニングかカポの値が正しくありません")
+    base = INSTRUMENTS[name]
+    return {**base, "tuning": [t + capo for t in TUNINGS[name][tuning_name][1]], "frets": base["frets"] - capo}
+
+
+def arrange(detected, name="guitar", tuning_name="standard", capo=0):
+    """聞き取った音を、そのチューニング・カポで弾ける範囲に絞り、弦とフレットに割り当てる。"""
+    instrument = tuned(name, tuning_name, capo)
     tuning = instrument["tuning"]
-    output = activations(audio, progress)
-    times = frame_times(len(output["note"]))
-    found = decode(output["note"], output["onset"], tuning[0] - MIDI_OFFSET, tuning[-1] + instrument["frets"] - MIDI_OFFSET)
-    notes = [{"start": round(float(times[a]), 3), "end": round(float(times[min(b, len(times) - 1)]), 3),
-              "pitch": pitch, "amplitude": amplitude}
-             for a, b, pitch, amplitude in found if amplitude >= MIN_AMPLITUDE]
+    notes = [n for n in detected if tuning[0] <= n["pitch"] <= tuning[-1] + instrument["frets"]]
     if name == "bass":
         notes = monophonic(without_overtones(notes))
+    return fret(notes, instrument)
+
+
+def transcribe(audio, progress=lambda percent: None, name="guitar", tuning_name="standard", capo=0):
+    tuned(name, tuning_name, capo)  # 値を先に確かめる
+    # どのチューニングにしても割り当て直せるよう、選べるチューニングすべての音域で聞き取る
+    frets = INSTRUMENTS[name]["frets"]
+    low = min(t[0] for _, t in TUNINGS[name].values())
+    high = max(t[-1] for _, t in TUNINGS[name].values()) + frets
+    output = activations(audio, progress)
+    times = frame_times(len(output["note"]))
+    found = decode(output["note"], output["onset"], low - MIDI_OFFSET, high - MIDI_OFFSET)
+    detected = [{"start": round(float(times[a]), 3), "end": round(float(times[min(b, len(times) - 1)]), 3),
+                 "pitch": pitch, "amplitude": round(amplitude, 3)}
+                for a, b, pitch, amplitude in found if amplitude >= MIN_AMPLITUDE]
     progress(95)
-    return {"instrument": name, "tuning": tuning, "notes": fret(notes, instrument)}
+    return {"instrument": name, "tuning": TUNINGS[name][tuning_name][1], "tuning_name": tuning_name, "capo": capo,
+            "detected": detected, "notes": arrange(detected, name, tuning_name, capo)}
 
 
-def main(source, output, name="guitar"):
+def main(source, output, name="guitar", tuning_name="standard", capo="0"):
     if name not in INSTRUMENTS:
         sys.exit(f"不明な楽器です: {name}")
 
     def progress(percent):
         print(f"progress {percent}", flush=True)
-    result = transcribe(load(source), progress, name)
+    result = transcribe(load(source), progress, name, tuning_name, int(capo))
     Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
