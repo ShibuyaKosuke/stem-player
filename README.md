@@ -2,6 +2,8 @@
 
 Demucsで楽曲を楽器ごとのステムに分割し、同期再生するアプリ（Mac・Windows）。処理はすべて手元のパソコン内で完結します。
 
+紹介ページ: https://shibuyakosuke.github.io/stem-player/
+
 ## 準備
 
 ### Mac
