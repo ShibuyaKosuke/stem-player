@@ -41,6 +41,7 @@ const player = {
   node: null, ticket: 0, tracks: [], duration: 0, position: 0, playing: false, rate: 1, key: 0,
   loop: null, // { start, end, on } 秒
   countIn: false, count: 0, // カウントインを使うか / 今カウント中の拍（0: カウント中でない）
+  metronome: false, // クリックを鳴らすか。曲を切り替えても引き継ぐ
   send(type, data = {}, transfer = []) {
     this.node?.postMessage({ type, ticket: ++this.ticket, ...data }, transfer);
   },
@@ -66,6 +67,12 @@ const player = {
     else this.send('seek', { at: this.position });
   },
   setRate(rate) { this.rate = rate; this.send('rate', { rate }); },
+  /** クリックを鳴らす拍を送る。切っているときや拍がわからないときは止める。 */
+  sendMetronome() {
+    const beats = this.metronome ? bars.list.flatMap(b => b.beats.map((at, i) => ({ at, number: i + 1 }))) : [];
+    this.send('metronome', { beats: beats.length ? beats : null });
+  },
+  setClickVolume(volume) { this.send('click-volume', { volume }); },
   setKey(key) {
     this.key = Math.max(-MAX_KEY, Math.min(MAX_KEY, key));
     this.send('pitch', { semitones: this.key });
@@ -196,7 +203,9 @@ function rebuildBars() {
   showTempo();
   setText('bar-total', `/ ${bars.list.at(-1)?.number ?? 0} 小節`);
   showBars();
+  player.sendMetronome();
   showLoop();
+  if (sections.list) showSections(); // 区間の小節番号を表示し直す
   rebuildChords();
   drawAll();
 }
@@ -220,6 +229,9 @@ function showBars() {
   $('bars-ready').hidden = !ready;
   $('analyze').hidden = song?.beats !== 'error';
   $('count-in').disabled = !ready;
+  $('metronome').disabled = !ready;
+  $('metronome').title = ready ? 'クリック（K）。拍に合わせてクリックを鳴らします。小節の1拍目は高い音です'
+    : 'クリック（K）。拍を検出できた曲で使えます';
   setText('bars-note', ready ? '' : song?.beats === 'error' ? '小節を解析できませんでした。'
     : bars.data ? '拍を検出できない曲のため、小節は表示できません。' : '小節を解析しています…');
 }
@@ -996,6 +1008,120 @@ function setLoopBars(a, b) {
 
 function changeLoop(loop) { player.setLoop(loop); showLoop(); }
 
+/* ---------- 保存した区間（ブックマーク） ----------
+   名前を付けたリピートの区間。曲のフォルダの sections.json に秒で保存する。 */
+const sections = { songId: null, list: null };
+
+async function syncSections() {
+  const song = currentSong();
+  if (!song || !player.tracks.length) return;
+  if (sections.songId === song.id) return;
+  sections.songId = song.id;
+  sections.list = null;
+  showSections();
+  try {
+    const { sections: list } = await api(`/${song.id}/sections`);
+    if (sections.songId === song.id) { sections.list = list; showSections(); }
+  } catch { sections.songId = null; } // 次回の更新で再試行する
+}
+
+/** 区間の範囲を、小節がわかれば小節で、わからなければ時刻で表す。 */
+function sectionRange({ start, end }) {
+  if (!bars.list.length) return `${clock(start)}〜${clock(end)}`;
+  const at = t => bars.list[clampIndex(bars.list.findLastIndex(b => b.beats[0] <= t))].number;
+  return `${at(start + 0.02)}〜${at(end - 0.02)}小節`;
+}
+
+const sameRange = (a, b) => !!a && !!b && Math.abs(a.start - b.start) < 0.01 && Math.abs(a.end - b.end) < 0.01;
+
+function showSections() {
+  const list = sections.list ?? [], select = $('section'), loop = player.loop;
+  const current = list.findIndex(s => sameRange(s, loop));
+  const option = (value, text, disabled = false) => Object.assign(document.createElement('option'), { value, textContent: text, disabled });
+  select.replaceChildren(
+    option('', list.length ? '区間を選ぶ' : '区間'),
+    ...list.map((s, i) => option(String(i), `${i < 9 ? `${i + 1}. ` : ''}${s.name}（${sectionRange(s)}）`)),
+    option('save', '＋ 今の区間を保存…', !loop),
+    option('manage', '区間の管理…', !list.length),
+  );
+  select.value = current >= 0 ? String(current) : '';
+  select.disabled = sections.list == null;
+  const ruler = $('ruler'), rows = list.length ? Math.max(...sectionRows()) + 1 : 0;
+  if (ruler) { // 区間の段のぶん、目盛りを高くする
+    ruler.style.height = rows ? `${26 + rows * SECTION_ROW}px` : '';
+    ruler.querySelector('canvas').style.height = rows ? `${25 + rows * SECTION_ROW}px` : '';
+  }
+  if ($('sections-dialog').open) renderSectionsDialog();
+  drawRuler();
+}
+
+function applySection(i) {
+  const section = sections.list?.[i];
+  if (!section) return;
+  changeLoop({ start: section.start, end: section.end, on: true });
+  player.seek(section.start);
+}
+
+async function saveSections(list) {
+  const songId = sections.songId;
+  await api(`/${songId}/sections`, { method: 'POST', body: JSON.stringify({ sections: list }) });
+  if (sections.songId !== songId) return;
+  sections.list = list.map(s => ({ ...s, name: s.name.trim() })).sort((a, b) => a.start - b.start || a.end - b.end);
+  showSections();
+}
+
+function addSection() {
+  const loop = player.loop;
+  if (!loop) return;
+  askNames('区間を保存', [{ label: '名前', value: '', placeholder: `例: サビ（${sectionRange(loop)}）` }],
+    async ([name]) => {
+      if (!name.trim()) throw new Error('名前を入れてください');
+      await saveSections([...sections.list, { name, start: loop.start, end: loop.end }]);
+    });
+}
+
+function openSections() {
+  setText('sections-error', '');
+  renderSectionsDialog();
+  $('sections-dialog').showModal();
+}
+
+function renderSectionsDialog() {
+  const list = sections.list ?? [];
+  $('sections-empty').hidden = list.length > 0;
+  const button = (text, label, onclick) => Object.assign(document.createElement('button'), { textContent: text, onclick, ariaLabel: label });
+  const run = async change => {
+    setText('sections-error', '');
+    try { await saveSections(change(list.slice())); } catch (e) { setText('sections-error', e.message); }
+  };
+  $('sections-list').replaceChildren(...list.map((section, i) => {
+    const li = document.createElement('li'), row = document.createElement('div'), range = document.createElement('small');
+    row.className = 'row';
+    range.textContent = sectionRange(section);
+    const name = button(section.name, `${section.name}をリピートする`, () => { applySection(i); $('sections-dialog').close(); });
+    name.className = 'name';
+    const rename = button('名前', `${section.name}の名前を変更`, () => askNames('区間の名前を変更', [{ label: '名前', value: section.name }],
+      async ([value]) => {
+        if (!value.trim()) throw new Error('名前を入れてください');
+        await saveSections(list.map(s => s === section ? { ...s, name: value } : s));
+      }));
+    const update = button('今の区間にする', `${section.name}の範囲を今のリピートの区間にする`,
+      () => run(all => all.map(s => s === section ? { ...s, start: player.loop.start, end: player.loop.end } : s)));
+    update.disabled = !player.loop || sameRange(section, player.loop);
+    const remove = button('削除', `${section.name}を削除`, () => run(all => all.filter(s => s !== section)));
+    row.append(name, range, rename, update, remove);
+    li.append(row);
+    return li;
+  }));
+}
+
+function toggleMetronome() {
+  if ($('metronome').disabled) return;
+  player.metronome = !player.metronome;
+  $('metronome').setAttribute('aria-pressed', player.metronome);
+  player.sendMetronome();
+}
+
 function toggleCountIn() {
   if ($('count-in').disabled) return;
   player.countIn = !player.countIn;
@@ -1013,6 +1139,11 @@ function toggleLoop() {
 
 function showLoop() {
   const { loop, duration } = player;
+  if (sections.list) { // 保存した区間と同じなら、区間の選択にその名前を出す
+    const current = sections.list.findIndex(s => sameRange(s, loop));
+    $('section').value = current >= 0 ? String(current) : '';
+    $('section').querySelector('[value=save]').disabled = !loop;
+  }
   $('loop').setAttribute('aria-pressed', !!loop?.on);
   $('region').hidden = !loop;
   $('loop-range').hidden = !loop || !bars.list.length;
@@ -1056,12 +1187,39 @@ function drawRuler() {
     g.fillStyle = '#59626c'; g.fillRect(x, 0, 1, 24);
     g.fillStyle = '#c3cad1'; g.fillText(bar.number, x + 4, 15);
   }
+  // 保存した区間を、小節番号の下の段に名前付きで描く。重なる区間は段を分ける
+  const rows = sectionRows();
+  for (const [i, section] of (sections.list ?? []).entries()) {
+    const x = section.start / player.duration * width, w = Math.max(2, (section.end - section.start) / player.duration * width);
+    const current = sameRange(section, player.loop), top = 25 + rows[i] * SECTION_ROW;
+    g.fillStyle = current ? '#f2b84b55' : '#4f8fd633';
+    g.fillRect(x, top, w - 1, SECTION_ROW - 1);
+    g.fillStyle = current ? '#f2b84b' : '#4f8fd6';
+    g.fillRect(x, top, 2, SECTION_ROW - 1);
+    g.save();
+    g.beginPath(); g.rect(x, top, w - 2, SECTION_ROW - 1); g.clip();
+    g.fillStyle = '#e8eaec';
+    g.fillText(`${i < 9 ? `${i + 1} ` : ''}${section.name}`, x + 5, top + 10);
+    g.restore();
+  }
+}
+
+const SECTION_ROW = 14, MAX_SECTION_ROWS = 3;
+/** 保存した区間ごとの段。重ならない区間は同じ段に、重なる区間は下の段に置く（3段まで）。 */
+function sectionRows() {
+  const ends = [];
+  return (sections.list ?? []).map(s => {
+    let row = ends.findIndex(end => end <= s.start + 0.01);
+    if (row < 0) row = ends.length < MAX_SECTION_ROWS ? ends.length : MAX_SECTION_ROWS - 1;
+    ends[row] = Math.max(ends[row] ?? 0, s.end);
+    return row;
+  });
 }
 
 function makeRuler() {
   const ruler = document.createElement('div');
   ruler.id = 'ruler';
-  ruler.innerHTML = '<span>小節</span><canvas title="クリック: その小節の頭へ移動 / ドラッグ: リピート区間を指定"></canvas>';
+  ruler.innerHTML = '<span>小節</span><canvas title="クリック: その小節の頭へ移動 / ドラッグ: リピート区間を指定 / 下の段の区間をクリック: その区間をリピート"></canvas>';
   const canvas = ruler.querySelector('canvas');
   const timeAt = e => {
     const box = canvas.getBoundingClientRect();
@@ -1091,7 +1249,14 @@ function makeRuler() {
     const { range } = press;
     press = null;
     if (range) changeLoop(range);
-    else { const t = timeAt(e); player.seek(barAt(t)?.beats[0] ?? t); }
+    else {
+      const t = timeAt(e), box = canvas.getBoundingClientRect();
+      // 下の段の保存した区間をクリックしたら、その区間をリピートする
+      const rows = sectionRows(), row = Math.floor((e.clientY - box.top - 25) / SECTION_ROW);
+      const section = row >= 0 ? (sections.list ?? []).findIndex((s, i) => rows[i] === row && s.start <= t && t < s.end) : -1;
+      if (section >= 0) applySection(section);
+      else player.seek(barAt(t)?.beats[0] ?? t);
+    }
   };
   canvas.onpointercancel = () => { if (press?.range) changeLoop(press.range); press = null; };
   return ruler;
@@ -1439,7 +1604,7 @@ function render() {
 }
 
 async function refresh() {
-  try { songs = await api(''); render(); syncBars(); syncChords(); syncLyrics(); syncTab(); } catch { /* 次回の更新で復帰する */ }
+  try { songs = await api(''); render(); syncBars(); syncChords(); syncLyrics(); syncTab(); syncSections(); } catch { /* 次回の更新で復帰する */ }
 }
 async function act(id, action) {
   try { await post(id, action); } catch (e) { alert(e.message); }
@@ -1496,10 +1661,13 @@ async function load(song) {
   player.duration = length / ctx.sampleRate;
   player.tracks = song.stems.map((stem, i) => makeTrack(stem, { l: findPeaks(stems[i].l), r: findPeaks(stems[i].r) }));
   player.send('load', { stems, onsets: findOnsets(stems, length), length }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
+  player.sendMetronome(); // 読み込むとエンジンの拍は消えるので送り直す
   player.setRate(player.rate);
   player.setKey(player.key);
   showKey();
   $('lanes').replaceChildren($('playhead'), $('region'), makeRuler(), ...player.tracks.map(t => t.lane));
+  sections.songId = null;
+  syncSections();
   $('mixer').hidden = false;
   player.mix();
   bars.songId = null;
@@ -1618,6 +1786,16 @@ $('play').onclick = () => player.toggle();
 $('rewind').onclick = () => player.seek(0);
 $('master').oninput = e => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.01);
 $('count-in').onclick = toggleCountIn;
+$('section').onchange = () => {
+  const value = $('section').value;
+  if (value === 'save') addSection();
+  else if (value === 'manage') openSections();
+  else if (value) applySection(Number(value));
+  showLoop(); // 選択の表示を、今の区間に合わせて戻す
+};
+$('sections-close').onclick = () => $('sections-dialog').close();
+$('metronome').onclick = toggleMetronome;
+$('click-volume').oninput = () => player.setClickVolume(Number($('click-volume').value));
 $('loop').onclick = toggleLoop;
 for (const id of ['loop-from', 'loop-to']) $(id).onchange = () => typeLoop(id);
 $('speed').oninput = e => { player.setRate(+e.target.value / 100); showTempo(); };
@@ -1709,7 +1887,7 @@ $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
-  if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
+  if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
@@ -1719,6 +1897,8 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight' && !slider) e.shiftKey ? player.seek(player.position + 5) : moveBar(1);
   else if (e.code === 'KeyL') toggleLoop();
   else if (e.code === 'KeyC') toggleCountIn();
+  else if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey && sections.list?.[e.code.slice(5) - 1]) applySection(e.code.slice(5) - 1);
+  else if (e.code === 'KeyK') toggleMetronome();
   else if (e.key === 'Home' && !slider) player.seek(0);
   else return;
   e.preventDefault();
@@ -1726,7 +1906,7 @@ addEventListener('keydown', e => {
 // ボタンにフォーカスがあるとき、スペースのkeyupでclickも発火するのを防ぐ
 addEventListener('keyup', e => {
   if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open
-    && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog')) e.preventDefault();
+    && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog')) e.preventDefault();
 });
 
 addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });

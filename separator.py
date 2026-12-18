@@ -200,6 +200,7 @@ def device():
     return None
 # 楽器ごとのタブ譜の項目名（曲の情報のキーと、結果のファイル名）。ギターは以前の版との互換のため "tab"
 TABS = {"guitar": "tab", "bass": "bass_tab"}
+MAX_SECTIONS = 100
 TAB_FRETS = {"guitar": 22, "bass": 20}  # tab.py の INSTRUMENTS と同じ
 MAX_TAB_NOTES = 20000
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
@@ -303,6 +304,37 @@ class Library:
             if not path:
                 return False
             path.with_name("lyrics_edits.json").unlink(missing_ok=True)
+        return True
+
+    def sections(self, song_id):
+        """名前を付けて保存した区間（ブックマーク）。[{ name, start, end }]（秒、始まりの順）。曲がなければNone。"""
+        with self.lock:
+            if song_id not in self.songs:
+                return None
+            path = LIBRARY / song_id / "sections.json"
+            try:
+                return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+            except (OSError, ValueError):
+                return []  # 同期の途中などで読めなければ、ないものとして扱う
+
+    def save_sections(self, song_id, sections):
+        """区間の一覧の全体を保存する。"""
+        if not isinstance(sections, list) or len(sections) > MAX_SECTIONS:
+            raise ValueError("区間の値が正しくありません")
+        clean = []
+        for section in sections:
+            try:
+                name, start, end = str(section["name"]).strip(), float(section["start"]), float(section["end"])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("区間の値が正しくありません")
+            if not name or len(name) > 40 or not (0 <= start < end < 1e6):
+                raise ValueError("区間の名前は1〜40文字で、終わりは始まりより後にしてください")
+            clean.append({"name": name, "start": round(start, 3), "end": round(end, 3)})
+        clean.sort(key=lambda s: (s["start"], s["end"]))
+        with self.lock:
+            if song_id not in self.songs:
+                return False
+            self._write(LIBRARY / song_id / "sections.json", clean)
         return True
 
     def tab_path(self, song_id, instrument="guitar"):

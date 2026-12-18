@@ -180,3 +180,85 @@ test('カウントインなしの再生は、すぐに曲が始まる', () => {
   engine.play(RATE);
   assert.ok(attacks(play(engine, 0.5))[0] < 0.005);
 });
+
+/* ---------- クリック（メトロノーム） ---------- */
+/** 無音の曲（クリックだけが聞こえる）。 */
+const silentEngine = () => makeEngine(new Int16Array(LENGTH));
+/** 0.5秒ごとの拍。4拍で1小節。 */
+const everyHalf = (from = 0, to = 8) => Array.from({ length: Math.round((to - from) / 0.5) }, (_, i) =>
+  ({ at: (from + i * 0.5) * RATE, number: i % 4 + 1 }));
+/** 零交差から、鳴り始めの音の高さを測る。 */
+const pitchAt = (out, t) => frequency(out.subarray(Math.round(t * RATE) + 40, Math.round(t * RATE) + 1500));
+
+for (const rate of [1, 0.75, 1.5]) {
+  test(`速度${rate}倍でも、クリックは拍の位置で鳴る`, () => {
+    const engine = silentEngine();
+    engine.setRate(rate);
+    engine.setMetronome(everyHalf());
+    engine.play(0.25 * RATE);
+    const times = attacks(play(engine, 2.2 / rate));
+    const expected = [0.5, 1, 1.5, 2].map(t => (t - 0.25) / rate);
+    assert.deepEqual(times.length, expected.length, `${times}`);
+    times.forEach((t, i) => assert.ok(Math.abs(t - expected[i]) < 0.004, `${i + 1}番目 ${t}秒（${expected[i]}秒のはず）`));
+  });
+}
+
+test('小節の1拍目は高い音', () => {
+  const engine = silentEngine();
+  engine.setMetronome(everyHalf());
+  engine.play(0);
+  const out = play(engine, 1.2);
+  assert.ok(Math.abs(pitchAt(out, 0) - 1760) < 30, `${pitchAt(out, 0)}Hz`);
+  assert.ok(Math.abs(pitchAt(out, 0.5) - 1175) < 30, `${pitchAt(out, 0.5)}Hz`);
+});
+
+test('リピートで戻っても、区間の頭の拍で鳴る', () => {
+  const engine = silentEngine();
+  engine.setMetronome(everyHalf());
+  engine.setLoop({ start: 1 * RATE, end: 2 * RATE });
+  engine.play(1 * RATE);
+  const times = attacks(play(engine, 3.1));
+  const expected = [0, 0.5, 1, 1.5, 2, 2.5, 3];
+  assert.equal(times.length, expected.length, `${times}`);
+  times.forEach((t, i) => assert.ok(Math.abs(t - expected[i]) < 0.008, `${i + 1}番目 ${t}秒`));
+});
+
+test('移動すると、移動先の拍から鳴る', () => {
+  const engine = silentEngine();
+  engine.setMetronome(everyHalf());
+  engine.play(0);
+  play(engine, 0.2);
+  engine.seek(3.3 * RATE);
+  const times = attacks(play(engine, 0.6));
+  assert.ok(times.length === 1 && Math.abs(times[0] - 0.2) < 0.01, `${times}`);
+});
+
+test('止めているとき・切ったときは鳴らない', () => {
+  const engine = silentEngine();
+  engine.setMetronome(everyHalf());
+  assert.ok(play(engine, 1).every(v => v === 0), '止めている');
+  engine.play(0);
+  engine.setMetronome(null);
+  assert.ok(play(engine, 1).every(v => v === 0), '切った');
+});
+
+test('クリックの音量', () => {
+  const peak = volume => {
+    const engine = silentEngine();
+    engine.clickVolume = volume;
+    engine.setMetronome(everyHalf());
+    engine.play(0);
+    return Math.max(...play(engine, 0.1).map(Math.abs));
+  };
+  assert.ok(Math.abs(peak(0.5) / peak(1) - 0.5) < 0.01);
+  assert.equal(peak(0), 0);
+});
+
+test('カウントインのあと、曲の拍でもクリックが続く', () => {
+  const engine = silentEngine();
+  engine.setMetronome(everyHalf(1));
+  engine.play(RATE, clicksBefore(1, 0.5));
+  const times = attacks(play(engine, 3.1));
+  assert.equal(times.length, 7, `${times}`);
+  times.forEach((t, i) => assert.ok(Math.abs(t - i * 0.5) < 0.005, `${i + 1}番目 ${t}秒`));
+});

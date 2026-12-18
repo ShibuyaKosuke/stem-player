@@ -81,6 +81,9 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] in ("tab", "bass-tab"):
             if data := library.tab(parts[2], "bass" if parts[3] == "bass-tab" else "guitar"):
                 return self.reply(data)
+        if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "sections":
+            if (data := library.sections(parts[2])) is not None:
+                return self.reply({"sections": data})
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "chords":
             if data := library.chords(parts[2]):
                 return self.reply(data)
@@ -147,6 +150,12 @@ class Handler(BaseHTTPRequestHandler):
             if action == "lyrics":
                 try:
                     if library.edit_lyrics(song_id, self.read_json().get("lines")):
+                        return self.reply({"ok": True})
+                except (AttributeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
+            if action == "sections":
+                try:
+                    if library.save_sections(song_id, self.read_json().get("sections")):
                         return self.reply({"ok": True})
                 except (AttributeError, ValueError) as e:
                     return self.reply({"error": str(e)}, 400)
