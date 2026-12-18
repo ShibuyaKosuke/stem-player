@@ -1635,6 +1635,134 @@ async function addFiles(files) {
   refresh();
 }
 
+/* ---------- 書き出し ----------
+   選んだパートを、聞いているとおりに混ぜて書き出す。音は render.js（Web Worker）で再生と同じエンジンを回して作り、
+   ファイルの形式への変換と保存はアプリ側（/api/export、PyAV）で行う。 */
+let exporting = null; // 書き出し中なら { worker, cancelled }
+
+/** 鳴っているパート（ミュート・ソロを反映）。 */
+function audibleTracks() {
+  const solo = player.tracks.some(t => t.solo);
+  return player.tracks.filter(t => !(t.mute || (solo && !t.solo)) && t.volume > 0);
+}
+
+function openExport() {
+  const song = currentSong(), audible = audibleTracks();
+  if (!song || !player.tracks.length) return;
+  const names = tracks => tracks.map(t => STEMS[t.stem][0]).join('・');
+  const silent = player.tracks.filter(t => !audible.includes(t));
+  setText('export-parts', !audible.length ? '鳴っているパートがありません。ミュートやソロを見直してください。'
+    : `${names(audible)}を、今の音量とパンで混ぜます。${silent.length ? `（${names(silent)}は入れません）` : ''}`);
+  const loop = player.loop;
+  $('export-loop').disabled = !loop;
+  if (!loop) document.querySelector('[name=export-range][value=all]').checked = true;
+  setText('export-loop-text', loop ? `（${sectionRange(loop)}）` : '（区間を選んでいません）');
+  const changed = player.rate !== 1 || player.key !== 0;
+  $('export-tempo').disabled = !changed;
+  $('export-tempo').checked = changed;
+  setText('export-tempo-text', changed
+    ? `今の速度（${Math.round(player.rate * 100)}%）とキー（${player.key > 0 ? '+' : ''}${player.key}）で書き出す`
+    : '速度とキーは元のまま（変えていません）');
+  $('export-click').disabled = !bars.list.length;
+  $('export-click').checked = player.metronome && bars.list.length > 0;
+  setText('export-progress', '');
+  setText('export-error', '');
+  $('export-start').disabled = !audible.length;
+  $('export-dialog').showModal();
+}
+
+/** ファイル名（拡張子なし）。入れないパートがあれば「〇〇抜き」などを付ける。 */
+function exportName(song, audible, rate, key, range) {
+  const silent = player.tracks.filter(t => !audible.includes(t));
+  const parts = !silent.length ? '' : audible.length === 1 ? `${STEMS[audible[0].stem][0]}のみ`
+    : `${silent.map(t => STEMS[t.stem][0]).join('・')}抜き`;
+  const extra = [parts, rate !== 1 ? `${Math.round(rate * 100)}%` : '', key ? `キー${key > 0 ? '+' : ''}${key}` : '',
+    range ? sectionRange(range) : ''].filter(Boolean);
+  return `${song.title}${extra.length ? `（${extra.join('・')}）` : ''}`;
+}
+
+async function startExport(e) {
+  e.preventDefault();
+  const song = currentSong(), audible = audibleTracks();
+  const range = document.querySelector('[name=export-range]:checked').value === 'loop' ? { ...player.loop } : null;
+  const format = document.querySelector('[name=export-format]:checked').value;
+  const tempo = $('export-tempo').checked, rate = tempo ? player.rate : 1, key = tempo ? player.key : 0;
+  const click = $('export-click').checked;
+  const job = exporting = { worker: null, cancelled: false };
+  $('export-start').disabled = true;
+  setText('export-error', '');
+  const progress = text => { if (exporting === job) setText('export-progress', text); };
+  try {
+    // 再生用の音はエンジン側へ渡してあるので、鳴っているパートだけ読み直す
+    const stems = [];
+    for (const [k, track] of audible.entries()) {
+      progress(`パートを読み込んでいます…（${k + 1} / ${audible.length}）`);
+      const res = await fetch(`/api/songs/${song.id}/stems/${track.stem}`);
+      if (!res.ok) throw new Error('ステムのファイルが見つかりません');
+      const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+      if (job.cancelled) return;
+      stems.push({ l: toInt16(buffer.getChannelData(0)), r: toInt16(buffer.getChannelData(buffer.numberOfChannels - 1)),
+        target: track.volume, panTarget: track.pan });
+    }
+    const length = Math.max(...stems.map(s => s.l.length));
+    const start = range?.start ?? 0, end = range?.end ?? player.duration;
+    const beats = click ? bars.list.flatMap(b => b.beats.map((at, i) => ({ at, number: i + 1 }))) : null;
+    progress('音を作っています… 0%');
+    const { l, r } = await new Promise((resolve, reject) => {
+      const worker = job.worker = new Worker('render.js');
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'progress') progress(`音を作っています… ${data.percent}%`);
+        else { worker.terminate(); resolve(data); }
+      };
+      worker.onerror = event => { worker.terminate(); reject(new Error(event.message || '音を作れませんでした')); };
+      worker.postMessage({ stems, onsets: findOnsets(stems, length), length, rate, semitones: key, start, end, beats,
+        clickVolume: Number($('click-volume').value) }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
+    });
+    if (job.cancelled) return;
+    progress(`${format.toUpperCase()} にしています…`);
+    const name = exportName(song, audible, rate, key, range);
+    const res = await fetch(`/api/export?format=${format}&name=${encodeURIComponent(name)}&title=${encodeURIComponent(song.title)}`,
+      { method: 'POST', headers: { 'X-Stem-Player': '1' }, body: wavFile(l, r) });
+    if (job.cancelled) return;
+    if (!res.ok) throw new Error((await res.json()).error || '書き出せませんでした');
+    if (res.headers.get('Content-Type')?.startsWith('application/json')) { // アプリの画面: 保存先を選んで保存した
+      const data = await res.json();
+      progress(data.cancelled ? '保存をやめました。' : `保存しました: ${data.saved}`);
+    } else { // ブラウザで開いているとき: ダウンロードする
+      const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: `${name}.${format}` });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      progress('書き出しました（ダウンロード）。');
+    }
+  } catch (error) {
+    if (exporting === job) { setText('export-progress', ''); setText('export-error', error.message); }
+  } finally {
+    if (exporting === job) { exporting = null; $('export-start').disabled = false; }
+  }
+}
+
+function cancelExport() {
+  if (exporting) { exporting.cancelled = true; exporting.worker?.terminate(); exporting = null; }
+  $('export-start').disabled = false;
+  $('export-dialog').close();
+}
+
+/** 左右の音（-1〜1）を、44.1kHz・16bit・ステレオの WAV にする。 */
+function wavFile(l, r) {
+  const frames = l.length, bytes = frames * 4, view = new DataView(new ArrayBuffer(44 + bytes));
+  const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); view.setUint32(4, 36 + bytes, true); text(8, 'WAVE');
+  text(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 2, true);
+  view.setUint32(24, 44100, true); view.setUint32(28, 44100 * 4, true); view.setUint16(32, 4, true); view.setUint16(34, 16, true);
+  text(36, 'data'); view.setUint32(40, bytes, true);
+  const pcm = new Int16Array(view.buffer, 44);
+  for (let i = 0; i < frames; i++) {
+    pcm[2 * i] = Math.max(-32768, Math.min(32767, Math.round(l[i] * 32768)));
+    pcm[2 * i + 1] = Math.max(-32768, Math.min(32767, Math.round(r[i] * 32768)));
+  }
+  return view.buffer;
+}
+
 /* ---------- ミキサー ---------- */
 async function load(song) {
   const key = shown;
@@ -1786,6 +1914,10 @@ $('play').onclick = () => player.toggle();
 $('rewind').onclick = () => player.seek(0);
 $('master').oninput = e => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.01);
 $('count-in').onclick = toggleCountIn;
+$('export').onclick = openExport;
+$('export-form').onsubmit = startExport;
+$('export-cancel').onclick = cancelExport;
+$('export-dialog').oncancel = e => { e.preventDefault(); cancelExport(); };
 $('section').onchange = () => {
   const value = $('section').value;
   if (value === 'save') addSection();
@@ -1887,7 +2019,7 @@ $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
-  if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
+  if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
@@ -1906,7 +2038,7 @@ addEventListener('keydown', e => {
 // ボタンにフォーカスがあるとき、スペースのkeyupでclickも発火するのを防ぐ
 addEventListener('keyup', e => {
   if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open
-    && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog')) e.preventDefault();
+    && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog')) e.preventDefault();
 });
 
 addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });

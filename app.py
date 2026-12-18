@@ -4,24 +4,29 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが通っていない
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
-from separator import Library  # noqa: E402
+from separator import EXPORT_FORMATS, Library, encode  # noqa: E402
+
+MAX_EXPORT = 2 << 30  # 書き出す WAV の上限（2GB。44.1kHz・16bit・ステレオで3時間ほど）
 
 WEB = Path(__file__).parent / "web"
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
          "/chords.js": ("chords.js", "text/javascript"),
          "/tabedit.js": ("tabedit.js", "text/javascript"),
          "/engine.js": ("engine.js", "text/javascript"),
+         "/render.js": ("render.js", "text/javascript"),
          "/style.css": ("style.css", "text/css")}
 library = Library()
 window = None  # ネイティブのウィンドウ（--serve のときはなし）。フォルダを選ぶ画面に使う
@@ -105,6 +110,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "forbidden"}, 403)
         url = urlparse(self.path)
         parts = url.path.strip("/").split("/")
+        if url.path == "/api/export":
+            return self.export(parse_qs(url.query))
         if url.path == "/api/songs":
             query = parse_qs(url.query)
             try:
@@ -198,6 +205,50 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"ok": True})
         self.reply({"error": "見つかりません"}, 404)
 
+    def export(self, query):
+        """画面で作った WAV（本文）を、指定の形式にして保存する。
+        アプリの画面なら保存先を選ばせて保存し、Finder で表示する。ブラウザで開いているときは、ファイルを返す。"""
+        try:
+            fmt, name = query["format"][0], safe_name(query["name"][0])
+            length = int(self.headers["Content-Length"])
+            if fmt not in EXPORT_FORMATS or not 44 < length <= MAX_EXPORT:
+                raise ValueError("書き出しの値が正しくありません")
+        except (KeyError, TypeError, ValueError) as e:
+            self.close_connection = True
+            return self.reply({"error": str(e)}, 400)
+        filename = f"{name}.{EXPORT_FORMATS[fmt][0]}"
+        with tempfile.TemporaryDirectory(prefix="stem-player-export-") as work:
+            wav, out = Path(work) / "mix.wav", Path(work) / filename
+            with wav.open("wb") as f:
+                left = length
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 1 << 20))
+                    if not chunk:
+                        raise ConnectionError("書き出すデータを受け取れませんでした")
+                    f.write(chunk)
+                    left -= len(chunk)
+            try:
+                encode(wav, out, fmt, query.get("title", [None])[0])
+            except Exception as e:
+                return self.reply({"error": f"書き出せませんでした（{e}）"}, 500)
+            if window is None:
+                return self.send_file(out, filename)
+            target = choose_save_path(filename)
+            if not target:
+                return self.reply({"cancelled": True})
+            shutil.move(str(out), target)
+        reveal_file(target)
+        return self.reply({"saved": target})
+
+    def send_file(self, file, filename):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(file.stat().st_size))
+        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(filename)}")
+        self.end_headers()
+        with file.open("rb") as f:
+            shutil.copyfileobj(f, self.wfile)
+
     def setlist_action(self, rest):
         """POST /api/setlists（作る）、/api/setlists/<id>（名前・曲を変える）、/api/setlists/<id>/delete"""
         try:
@@ -238,6 +289,32 @@ def reveal(folder):
         os.startfile(folder)
     else:
         subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", folder])
+
+
+def choose_save_path(name):
+    """保存先を選ぶ画面を出し、選んだパスを返す（キャンセルならNone）。"""
+    import webview
+    kind = webview.FileDialog.SAVE if hasattr(webview, "FileDialog") else webview.SAVE_DIALOG
+    result = window.create_file_dialog(kind, save_filename=name)
+    if isinstance(result, (list, tuple)):
+        result = result[0] if result else None
+    return str(result) if result else None
+
+
+def reveal_file(path):
+    """ファイルを選んだ状態で、Finder（Windowsではエクスプローラー）を開く。"""
+    if sys.platform == "win32":
+        subprocess.run(["explorer", "/select,", str(path)])
+    elif sys.platform == "darwin":
+        subprocess.run(["open", "-R", str(path)])
+    else:
+        subprocess.run(["xdg-open", str(Path(path).parent)])
+
+
+def safe_name(name):
+    """ファイル名に使えない文字を除く。"""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .")
+    return name[:150] or "Stem Player"
 
 
 def choose_folder():
