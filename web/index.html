@@ -118,6 +118,7 @@
       <span class="group">
         <button id="loop" aria-pressed="false" title="区間リピート（L）。目盛りをドラッグして区間を選べます">リピート</button>
         <span id="loop-range" hidden><input id="loop-from" type="number" aria-label="リピートの最初の小節"> 〜 <input id="loop-to" type="number" aria-label="リピートの最後の小節"> 小節</span>
+        <select id="section" aria-label="保存した区間" title="名前を付けて保存した区間（1〜9 キーでも呼び出せます）"></select>
       </span>
       <span class="group">
         <label for="speed">速度</label>
@@ -185,6 +186,15 @@
       <button class="primary">保存</button>
     </div>
   </form>
+</dialog>
+<dialog id="sections-dialog" aria-labelledby="sections-dialog-title">
+  <div class="body">
+    <h2 id="sections-dialog-title">保存した区間</h2>
+    <p id="sections-empty">保存した区間はまだありません。リピートの区間を選んで「今の区間を保存」で保存します。</p>
+    <ol id="sections-list"></ol>
+    <p id="sections-error" role="alert"></p>
+    <div class="actions"><button id="sections-close" class="primary">閉じる</button></div>
+  </div>
 </dialog>
 <dialog id="setlists-dialog" aria-labelledby="setlists-dialog-title">
   <div class="body">
