@@ -1,0 +1,37 @@
+name: DeFormer を試す
+
+# #40: DeFormer（12パートの分割）が、このアプリの環境（PyTorch 2.8）と本物の Mac・Windows で動くか、
+# どれくらい時間とメモリがかかるかを測る。重み（S 184MB・M 610MB）は Hugging Face から取ってきてキャッシュする。
+on:
+  pull_request:
+    paths:
+      - tests/try_deformer.py
+      - .github/workflows/deformer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      DEFORMER_CACHE: ${{ github.workspace }}/.deformer-cache
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache@v4
+        with:
+          path: .deformer-cache
+          key: deformer-weights-v1
+      - name: 測る
+        run: >
+          uv run --frozen --with "deformer @ git+https://github.com/facebookresearch/DeFormer@5adac7a7b51dab825457565a207fcfaae3d838cd"
+          --with psutil python tests/try_deformer.py s m
