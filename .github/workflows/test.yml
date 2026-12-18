@@ -31,7 +31,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      # テストで使うのはこの4つだけ。torchなど数GBの依存は入れない（バージョンはuv.lockに合わせる）
+      # テストで使うのはこの4つだけ。torchなど数GBの依存は入れない（バージョンはuv.lockに合わせる）。
+      # 画面のテスト（test_ui）は Playwright がないので飛ばし、下の「画面の操作」で動かす
       - run: >
           uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with onnxruntime==1.32.0 --with av==18.1.1
           python -m unittest discover -v tests
+
+  ui:
+    name: 画面の操作
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      # テスト用のライブラリでサーバーを立て、Chromium で曲の再生・区間・タブ譜の編集・書き出し・ステージなどを操作する
+      - run: >
+          uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with av==18.1.1 --with playwright==1.66.0
+          sh -c "playwright install --with-deps chromium && python -m unittest -v tests.test_ui"
