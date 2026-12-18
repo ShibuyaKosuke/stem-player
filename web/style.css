@@ -162,6 +162,15 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #tab-staff { flex:1; min-width:0; height:112px; cursor:pointer; }
 #tab-side { display:flex; flex-direction:column; align-items:flex-end; gap:6px; flex:none; max-width:240px; font-size:12px; }
 #tab:has(#tab-staff[hidden]) #tab-side { flex-direction:row; align-items:center; max-width:none; font-size:inherit; }
+#tab { flex-wrap:wrap; }
+#tab.is-editing #tab-staff { cursor:default; outline:1px solid var(--line); border-radius:4px; }
+#tab.is-editing #tab-side { display:none; }
+#tab-editor { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; }
+#tab-editor button { padding:3px 10px; }
+#tab-editor .spacer { flex:1; }
+#tab-selected { color:var(--text); font-variant-numeric:tabular-nums; margin-left:6px; }
+#tab-help { flex-basis:100%; margin:0; color:var(--dim); }
+#tab-error { color:#ff8a80; margin-left:8px; }
 #lyrics-dialog { width:min(560px, 90vw); max-height:80vh; padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
 #lyrics-dialog::backdrop { background:#0009; }
 #lyrics-dialog[open] { display:flex; flex-direction:column; }

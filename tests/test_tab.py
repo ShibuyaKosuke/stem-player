@@ -270,5 +270,104 @@ class TabJobTest(unittest.TestCase):
         self.assertEqual(lib.list()[0]["bass_tab"], None)
 
 
+
+class TabEditTest(unittest.TestCase):
+    """手で直したタブ譜の保存。採譜の結果は直接書いて用意する（モデル不要）。"""
+    NOTES = [{"start": 0.5, "end": 1.0, "pitch": 64, "amplitude": 0.8, "string": 1, "fret": 0},
+             {"start": 1.2, "end": 1.6, "pitch": 67, "amplitude": 0.7, "string": 1, "fret": 3}]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.library = Path(self.tmp.name)
+        self.original = separator.LIBRARY
+        separator.LIBRARY = self.library
+        folder = self.library / "song00000001"
+        (folder / "stems").mkdir(parents=True)
+        for stem in ("guitar", "bass"):
+            (folder / "stems" / f"{stem}.flac").write_bytes(b"")
+        song = {"id": "song00000001", "title": "テスト", "model": "htdemucs_6s", "source": "source.mp3",
+                "created": 1, "stems": ["guitar", "bass"], "status": "done", "progress": 100, "error": None,
+                "beats": "error", "first_beat": None, "bar_scale": 1, "chords": None,
+                "tab": "done", "bass_tab": None}
+        (folder / "meta.json").write_text(json.dumps(song, ensure_ascii=False))
+        (folder / "tab.json").write_text(json.dumps(
+            {"instrument": "guitar", "tuning": tab.GUITAR["tuning"], "notes": self.NOTES}))
+        self.folder = folder
+        self.lib = separator.Library()
+
+    def tearDown(self):
+        separator.LIBRARY = self.original
+        self.tmp.cleanup()
+
+    def test_unedited(self):
+        data = self.lib.tab("song00000001")
+        self.assertEqual((data["notes"], data["edited"]), (self.NOTES, False))
+        self.assertIsNone(self.lib.tab("song00000001", "bass"), "採譜していない楽器はない")
+
+    def test_edit_and_reset(self):
+        notes = [dict(self.NOTES[0]),  # そのまま
+                 {"start": 1.2, "end": 1.6, "string": 2, "fret": 8},  # 同じ音を2弦へ
+                 {"start": 2.0, "end": 2.5, "string": 6, "fret": 3}]  # 足した音
+        self.assertTrue(self.lib.edit_tab("song00000001", "guitar", list(reversed(notes))))
+        data = self.lib.tab("song00000001")
+        self.assertTrue(data["edited"])
+        self.assertEqual([(n["start"], n["string"], n["fret"], n["pitch"]) for n in data["notes"]],
+                         [(0.5, 1, 0, 64), (1.2, 2, 8, 67), (2.0, 6, 3, 43)], "時刻の順に並べ、音の高さを計算する")
+        self.assertEqual([n.get("edited", False) for n in data["notes"]], [False, True, True], "変えた・足した音に印を付ける")
+        self.assertEqual(json.loads((self.folder / "tab.json").read_text())["notes"], self.NOTES, "採譜の結果は残す")
+        self.assertTrue(self.lib.reset_tab("song00000001"))
+        self.assertEqual(self.lib.tab("song00000001")["notes"], self.NOTES)
+        self.assertFalse((self.folder / "tab_edits.json").exists())
+
+    def test_delete_all(self):
+        self.assertTrue(self.lib.edit_tab("song00000001", "guitar", []))
+        data = self.lib.tab("song00000001")
+        self.assertEqual((data["notes"], data["edited"]), ([], True), "すべて消したことも保存する")
+
+    def test_invalid(self):
+        good = {"start": 1, "end": 2, "string": 1, "fret": 0}
+        for bad in [{**good, "string": 7}, {**good, "string": 0}, {**good, "fret": 23}, {**good, "fret": -1},
+                    {**good, "fret": 1.5}, {**good, "string": True}, {**good, "end": 1}, {**good, "start": -1},
+                    {**good, "start": "x"}, {"start": 1, "end": 2, "string": 1}, "note", None]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.lib.edit_tab("song00000001", "guitar", [bad])
+        with self.assertRaises(ValueError):
+            self.lib.edit_tab("song00000001", "guitar", "notes")
+        with self.assertRaises(ValueError):
+            self.lib.edit_tab("song00000001", "guitar", [good] * (separator.MAX_TAB_NOTES + 1))
+        self.assertFalse((self.folder / "tab_edits.json").exists(), "正しくない値は保存しない")
+
+    def test_bass_range(self):
+        (self.folder / "bass_tab.json").write_text(json.dumps(
+            {"instrument": "bass", "tuning": tab.INSTRUMENTS["bass"]["tuning"], "notes": []}))
+        meta = json.loads((self.folder / "meta.json").read_text())
+        (self.folder / "meta.json").write_text(json.dumps({**meta, "bass_tab": "done"}))
+        lib = separator.Library()
+        with self.assertRaises(ValueError):
+            lib.edit_tab("song00000001", "bass", [{"start": 1, "end": 2, "string": 5, "fret": 0}])
+        with self.assertRaises(ValueError):
+            lib.edit_tab("song00000001", "bass", [{"start": 1, "end": 2, "string": 1, "fret": 21}])
+        self.assertTrue(lib.edit_tab("song00000001", "bass", [{"start": 1, "end": 2, "string": 4, "fret": 3}]))
+        self.assertEqual(lib.tab("song00000001", "bass")["notes"][0]["pitch"], 31)
+        self.assertFalse(lib.tab("song00000001")["edited"], "ギターは直していない")
+
+    def test_frets_match_transcriber(self):
+        self.assertEqual(separator.TAB_FRETS, {k: v["frets"] for k, v in tab.INSTRUMENTS.items()})
+
+    def test_not_transcribed(self):
+        self.assertFalse(self.lib.edit_tab("song00000001", "bass", []), "採譜する前は直せない")
+        self.assertFalse(self.lib.reset_tab("song00000001", "bass"))
+
+    def test_retranscribe_discards_edits(self):
+        self.lib.edit_tab("song00000001", "guitar", [])
+        (self.folder / "stems" / "guitar.flac").write_bytes(b"not audio")  # すぐ失敗する
+        self.lib.transcribe_tab("song00000001")
+        for _ in range(600):
+            if self.lib.list()[0]["tab"] in ("done", "error"):
+                break
+            time.sleep(0.05)
+        self.assertTrue((self.folder / "tab_edits.json").exists(), "採譜に失敗したときは、直したものを残す")
+
+
 if __name__ == "__main__":
     unittest.main()

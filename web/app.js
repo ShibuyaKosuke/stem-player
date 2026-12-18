@@ -545,8 +545,8 @@ async function transcribe() {
 const tab = { songId: null, instrument: 'guitar', open: null, loaded: {}, data: null, page: null };
 // 楽器ごとの、曲の情報のキー・APIの名前・表示名
 const TAB_KINDS = {
-  guitar: { field: 'tab', path: 'tab', label: 'ギター' },
-  bass: { field: 'bass_tab', path: 'bass-tab', label: 'ベース' },
+  guitar: { field: 'tab', path: 'tab', label: 'ギター', frets: 22 },
+  bass: { field: 'bass_tab', path: 'bass-tab', label: 'ベース', frets: 20 },
 };
 const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 
@@ -554,6 +554,7 @@ const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A'
 async function syncTab() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
+  if (tab.editing && tab.editing.songId !== song.id) stopTabEdit();
   if (tab.songId !== song.id) { tab.songId = song.id; tab.loaded = {}; tab.page = null; $('tab-notes').replaceChildren(); }
   const available = Object.keys(TAB_KINDS).filter(i => song.stems.includes(i));
   $('tab-toggle').hidden = !available.length;
@@ -561,6 +562,11 @@ async function syncTab() {
   const instrument = available.includes(tab.instrument) ? tab.instrument : available[0];
   const { field, path, label } = TAB_KINDS[instrument];
   const state = song[field] ?? null;
+  // 直している途中に、ほかのパソコンで採譜し直されたときなどは、編集をやめる
+  if (tab.editing && (tab.editing.instrument !== instrument || state !== 'done')) {
+    stopTabEdit();
+    alert('タブ譜が採譜し直されたため、直している途中の内容を保存できませんでした。');
+  }
   // 採譜し直している楽器は、表示していなくても古い結果を捨てる（戻ったときに読み込み直す）
   for (const [i, { field: f }] of Object.entries(TAB_KINDS)) if (song[f] !== 'done') delete tab.loaded[i];
   const data = tab.loaded[instrument] ?? null;
@@ -572,18 +578,19 @@ async function syncTab() {
     $(`tab-${i}`).hidden = !available.includes(i) || available.length < 2;
     $(`tab-${i}`).setAttribute('aria-pressed', i === instrument);
   }
-  $('tab-staff').hidden = !data?.notes.length;
+  $('tab-staff').hidden = !data?.notes.length && !tab.editing;
   $('tab-start').hidden = state != null;
   $('tab-retry').hidden = state !== 'error';
   $('tab-redo').hidden = !data;
+  $('tab-edit').hidden = !data;
   const error = song[`${field}_error`];
   setText('tab-note', {
     null: `${label}のタブ譜はまだありません。`,
     queued: `${label}のタブ譜の採譜を待っています…`,
     processing: `${label}の音を聞き取っています… ${song[`${field}_progress`] ?? 0}%`,
     error: `${label}のタブ譜を作れませんでした${error ? `（${error}）` : ''}`,
-    done: !data ? '' : !data.notes.length ? `${label}の音を聞き取れませんでした。`
-      : `自動の採譜です。間違いもあります。${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
+    done: !data ? '' : !data.notes.length ? (data.edited ? `${label}の音をすべて消しました。` : `${label}の音を聞き取れませんでした。`)
+      : `${data.edited ? '手で直したタブ譜です。' : '自動の採譜です。間違いもあります。'}${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
   }[state] ?? '');
   if (state === 'done' && !data) {
     try {
@@ -594,6 +601,7 @@ async function syncTab() {
 }
 
 function chooseTab(instrument) {
+  if (instrument === tab.instrument || !leaveTabEditor()) return;
   tab.instrument = instrument;
   tab.page = null; // 読み上げ用の一覧を作り直させる
   $('tab-notes').replaceChildren();
@@ -621,15 +629,16 @@ function drawTab() {
   if (!w) return;
   if (canvas.width !== Math.round(w * scale)) canvas.width = Math.round(w * scale);
   if (canvas.height !== Math.round(h * scale)) canvas.height = Math.round(h * scale);
-  const g = canvas.getContext('2d'), now = player.position, page = tabPage(now);
-  if (tab.page?.start !== page.start || tab.page?.end !== page.end) listTabNotes(page);
+  const g = canvas.getContext('2d'), now = player.position, editing = tab.editing;
+  // 直している間は、再生位置を追いかけてページを送らない
+  const page = editing ? editing.page : tabPage(now);
+  if (tab.page?.start !== page.start || tab.page?.end !== page.end || editing?.listed === false) listTabNotes(page);
   tab.page = page;
   g.setTransform(scale, 0, 0, scale, 0, 0);
   g.clearRect(0, 0, w, h);
   const { tuning } = tab.data, strings = tuning.length;
-  const left = 26, right = w - 4, top = 18, gap = (h - top - 10) / (strings - 1);
-  const x = t => left + (t - page.start) / (page.end - page.start) * (right - left);
-  const y = string => top + (string - 1) * gap; // 1弦が上
+  const left = TAB_LEFT, right = w - 4, top = 18;
+  const { x, y } = tabScale(w, h, page, strings);
   const lowest = y(strings);
   // 弦と、開放弦の音の名前
   g.font = '11px -apple-system, sans-serif';
@@ -652,15 +661,25 @@ function drawTab() {
   // 音符。弦の線を消してからフレットの数字を書く
   g.font = '600 12px -apple-system, sans-serif';
   g.textAlign = 'center';
-  for (const note of tab.data.notes) {
-    if (note.start < page.start - 0.01 || note.start >= page.end) continue;
+  const notes = tabNotes().filter(n => onPage(n, page));
+  if (editing) { // 直している間は、音の長さも線で描く
+    for (const note of notes) {
+      g.fillStyle = note.edited ? '#8ecbff55' : '#e8eaec33';
+      g.fillRect(x(note.start), y(note.string) - 1.5, Math.max(2, x(Math.min(note.end, page.end)) - x(note.start)), 3);
+    }
+  }
+  for (const note of notes) {
     const cx = x(note.start), cy = y(note.string), text = String(note.fret);
     const half = g.measureText(text).width / 2 + 2;
     const sounding = note.start <= now && now < note.end;
     g.fillStyle = '#16191d';
     g.fillRect(cx - half, cy - 7, half * 2, 14);
-    g.fillStyle = sounding ? '#f2b84b' : '#e8eaec';
+    g.fillStyle = sounding ? '#f2b84b' : note.edited && editing ? '#8ecbff' : '#e8eaec';
     g.fillText(text, cx, cy + 0.5);
+    if (note === editing?.selected) {
+      g.strokeStyle = '#f2b84b'; g.lineWidth = 1.5;
+      g.strokeRect(cx - half - 1.5, cy - 8.5, half * 2 + 3, 17);
+    }
   }
   // 再生位置
   if (now >= page.start && now <= page.end) {
@@ -669,21 +688,245 @@ function drawTab() {
   }
 }
 
-/** 画面に描いた音を、読み上げとキーボードで使えるボタンの一覧にもする。 */
+const TAB_LEFT = 26;
+/** タブ譜の、時刻→横の位置と、弦→縦の位置。 */
+function tabScale(w, h, page, strings) {
+  const right = w - 4, top = 18, gap = (h - top - 10) / (strings - 1);
+  return {
+    x: t => TAB_LEFT + (t - page.start) / (page.end - page.start) * (right - TAB_LEFT),
+    time: px => page.start + Math.max(0, Math.min(1, (px - TAB_LEFT) / (right - TAB_LEFT))) * (page.end - page.start),
+    y: string => top + (string - 1) * gap, // 1弦が上
+    string: py => Math.max(1, Math.min(strings, Math.round((py - top) / gap) + 1)),
+  };
+}
+const onPage = (note, page) => note.start >= page.start - 0.01 && note.start < page.end;
+/** 表示する音符。直している間は、直している途中のもの。 */
+const tabNotes = () => tab.editing?.draft ?? tab.data?.notes ?? [];
+const describeTabNote = note =>
+  `${clockTenth(note.start)} ${note.string}弦 ${note.fret}フレット（${NOTE_NAMES[note.pitch % 12]}${Math.floor(note.pitch / 12) - 1}）`;
+
+/** 画面に描いた音を、読み上げとキーボードで使えるボタンの一覧にもする。直している間は、押すとその音を選ぶ。 */
 function listTabNotes(page) {
-  const notes = tab.data.notes.filter(n => n.start >= page.start - 0.01 && n.start < page.end);
+  const notes = tabNotes().filter(n => onPage(n, page));
+  if (tab.editing) tab.editing.listed = true;
   $('tab-notes').replaceChildren(...notes.map(note => {
     const li = document.createElement('li'), button = document.createElement('button');
-    button.textContent = `${clockTenth(note.start)} ${note.string}弦 ${note.fret}フレット（${NOTE_NAMES[note.pitch % 12]}${Math.floor(note.pitch / 12) - 1}）`;
-    button.onclick = () => player.seek(note.start);
+    button.textContent = describeTabNote(note) + (note.edited && tab.editing ? '（直した音）' : '');
+    button.onclick = () => tab.editing ? (selectTabNote(note), $('tab-staff').focus()) : player.seek(note.start);
     li.append(button);
     return li;
   }));
 }
 
+/* ---------- タブ譜を直す ----------
+   直している途中の音符（draft）を画面で変え、保存するとまとめて送る。計算は tabedit.js。 */
+function startTabEdit() {
+  if (!tab.data || tab.editing) return;
+  const draft = sortTabNotes(structuredClone(tab.data.notes));
+  const page = tabPage(player.position);
+  // 採譜の結果のままの音。直したあと元と同じになった音は、直した音として扱わない
+  const original = new Set(tab.data.notes.filter(n => !n.edited).map(tabKey));
+  tab.editing = { songId: tab.songId, instrument: tab.instrument, draft, saved: JSON.stringify(draft),
+    history: [], page, selected: null, listed: false, digits: null, original };
+  $('tab').classList.add('is-editing');
+  $('tab-editor').hidden = false;
+  const canvas = $('tab-staff');
+  canvas.hidden = false;
+  canvas.tabIndex = 0;
+  canvas.setAttribute('role', 'application');
+  canvas.setAttribute('aria-label', 'タブ譜の編集。' + $('tab-help').firstChild.textContent);
+  canvas.removeAttribute('aria-hidden');
+  canvas.title = '音をクリックで選ぶ。空いた所をダブルクリックで音を足す';
+  setText('tab-error', '');
+  selectTabNote(draft.find(n => onPage(n, page) && n.end > player.position) ?? draft.find(n => onPage(n, page)) ?? null);
+  canvas.focus();
+}
+
+function stopTabEdit() {
+  tab.editing = null;
+  $('tab').classList.remove('is-editing');
+  $('tab-editor').hidden = true;
+  const canvas = $('tab-staff');
+  canvas.removeAttribute('tabindex');
+  canvas.removeAttribute('role');
+  canvas.removeAttribute('aria-label');
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.title = 'クリックでその位置へ移動';
+  tab.page = null;
+  syncTab();
+}
+
+const tabChanged = () => tab.editing && JSON.stringify(tab.editing.draft) !== tab.editing.saved;
+
+/** 直している途中なら、捨ててよいか確かめる。 */
+function leaveTabEditor() {
+  if (!tab.editing) return true;
+  if (tabChanged() && !confirm('直したタブ譜を保存せずにやめますか？')) return false;
+  stopTabEdit();
+  return true;
+}
+
+function selectTabNote(note) {
+  const editing = tab.editing;
+  editing.selected = note;
+  if (note && !onPage(note, editing.page)) { editing.page = tabPage(note.start); editing.listed = false; }
+  setText('tab-selected', note ? `${describeTabNote(note)}${note.edited ? '・直した音' : ''}` : '音を選んでいません');
+  $('tab-delete').disabled = !note;
+  $('tab-undo').disabled = !editing.history.length;
+  drawTab();
+}
+
+/** 音符を変える。fnは新しいdraftと選ぶ音を返す（変えられなければnull）。元に戻せるよう前の状態を残す。 */
+function changeTab(fn) {
+  const editing = tab.editing, before = editing.draft, index = before.indexOf(editing.selected);
+  const result = fn(before.slice(), index);
+  if (!result) {
+    setText('tab-selected', `${editing.selected ? describeTabNote(editing.selected) : '音を選んでいません'}（その操作はできません）`);
+    return;
+  }
+  editing.history.push({ draft: before, index });
+  if (editing.history.length > 200) editing.history.shift();
+  editing.draft = sortTabNotes(result.draft);
+  editing.listed = false;
+  selectTabNote(result.selected);
+}
+
+const tabKey = n => `${n.start}/${n.end}/${n.string}/${n.fret}`;
+
+/** 選んだ音を、fn（tabedit.js の計算）で変えた音に置き換える。 */
+function replaceTabNote(fn) {
+  changeTab((draft, i) => {
+    if (i < 0) return null;
+    const note = fn(draft[i]);
+    if (!note) return null;
+    if (tab.editing.original.has(tabKey(note))) delete note.edited;
+    draft[i] = note;
+    return { draft, selected: note };
+  });
+}
+
+function undoTab() {
+  const editing = tab.editing, last = editing.history.pop();
+  if (!last) return;
+  editing.draft = last.draft;
+  editing.listed = false;
+  selectTabNote(last.draft[last.index] ?? null);
+}
+
+const tabTuning = () => tab.data.tuning;
+const tabFrets = () => TAB_KINDS[tab.editing.instrument].frets;
+const tabGridNow = () => tabGrid(bars.list.flatMap(b => b.beats), player.duration);
+
+/** 時刻tの、string弦に音を足す。同じ時刻・同じ弦の音があれば、それを選ぶだけ。 */
+function addTabNote(t, string) {
+  const grid = tabGridNow(), fret = tab.editing.selected?.fret ?? 0;
+  const note = newTabNote(t, string, Math.min(fret, tabFrets()), grid, tabTuning(), player.duration);
+  if (!note) return;
+  const same = tab.editing.draft.find(n => Math.abs(n.start - note.start) < 0.005 && n.string === string);
+  if (same) return selectTabNote(same);
+  changeTab(draft => ({ draft: [...draft, note], selected: note }));
+}
+
+function deleteTabNote() {
+  changeTab((draft, i) => {
+    if (i < 0) return null;
+    draft.splice(i, 1);
+    return { draft, selected: draft[i] ?? draft[i - 1] ?? null };
+  });
+}
+
+function stepTabNote(dir) {
+  const { draft, selected, page } = tab.editing;
+  const i = draft.indexOf(selected);
+  const next = i < 0 ? (dir > 0 ? draft.find(n => n.start >= page.start) : draft.findLast(n => n.start < page.end)) : draft[i + dir];
+  if (next) selectTabNote(next);
+}
+
+function turnTabPage(dir) {
+  const editing = tab.editing, { page } = editing;
+  const next = tabPage(dir > 0 ? page.end + 0.001 : Math.max(0, page.start - 0.001));
+  if (next.start === page.start || next.start >= player.duration) return;
+  editing.page = next;
+  editing.listed = false;
+  // 選んでいる音がページの外になったら、そのページの最初の音を選ぶ
+  selectTabNote(onPage(editing.selected ?? {}, next) ? editing.selected : editing.draft.find(n => onPage(n, next)) ?? null);
+}
+
+/** 数字キーでフレットを打つ。続けて打てば2桁（1秒以内）。 */
+function typeTabFret(digit) {
+  const editing = tab.editing, now = performance.now();
+  const prev = editing.digits && now - editing.digits.time < 1000 && editing.digits.note === editing.selected ? editing.digits.text : '';
+  let text = prev + digit;
+  if (Number(text) > tabFrets()) text = digit;
+  if (prev && text !== digit) undoTab(); // 1桁目の変更を、2桁の変更1回にまとめる
+  replaceTabNote(n => setFret(n, Number(text), tabTuning(), tabFrets()));
+  editing.digits = { text, time: now, note: editing.selected };
+}
+
+function tabKeydown(e) {
+  const editing = tab.editing;
+  if (!editing || e.altKey) return;
+  const note = editing.selected, tuning = tabTuning(), frets = tabFrets();
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') undoTab();
+  else if (e.metaKey || e.ctrlKey) return;
+  else if (/^[0-9]$/.test(e.key)) typeTabFret(e.key);
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const dir = e.key === 'ArrowRight' ? 1 : -1;
+    if (e.shiftKey) replaceTabNote(n => shiftNote(n, tabGridNow(), dir));
+    else stepTabNote(dir);
+  } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    const dir = e.key === 'ArrowUp' ? -1 : 1;
+    if (e.shiftKey) replaceTabNote(n => setFret(n, n.fret - dir, tuning, frets));
+    else replaceTabNote(n => moveString(n, dir, tuning, frets));
+  } else if (e.key === '[' || e.key === ']') replaceTabNote(n => resizeNote(n, tabGridNow(), e.key === ']' ? 1 : -1, player.duration));
+  else if (e.key === 'Delete' || e.key === 'Backspace') deleteTabNote();
+  else if (e.code === 'KeyN') addTabNote(player.position, note?.string ?? 1);
+  else if (e.key === 'Enter' && note) player.seek(note.start);
+  else if (e.key === 'PageDown' || e.key === 'PageUp') turnTabPage(e.key === 'PageDown' ? 1 : -1);
+  else if (e.key === 'Escape') { if (leaveTabEditor()) $('tab-edit').focus(); }
+  else return;
+  e.preventDefault();
+  e.stopPropagation(); // ←→で小節を移動するなど、ほかのキー操作をさせない
+}
+
+/** 直している間に、タブ譜をクリックした位置の音。なければnull。 */
+function tabNoteAt(e) {
+  const canvas = $('tab-staff'), box = canvas.getBoundingClientRect();
+  const { x, y, time, string } = tabScale(box.width, box.height, tab.editing.page, tab.data.tuning.length);
+  const px = e.clientX - box.left, py = e.clientY - box.top;
+  let best = null, distance = 12;
+  for (const note of tab.editing.draft) {
+    if (!onPage(note, tab.editing.page)) continue;
+    const d = Math.hypot(x(note.start) - px, (y(note.string) - py) * 1.5);
+    if (d < distance) { best = note; distance = d; }
+  }
+  return { note: best, time: time(px), string: string(py) };
+}
+
+async function saveTab() {
+  const { songId, instrument, draft } = tab.editing;
+  const notes = draft.map(({ start, end, string, fret, amplitude }) => ({ start, end, string, fret, amplitude: amplitude ?? 0.5 }));
+  try {
+    await api(`/${songId}/edit-${TAB_KINDS[instrument].path}`, { method: 'POST', body: JSON.stringify({ notes }) });
+  } catch (e) { setText('tab-error', e.message); return; }
+  delete tab.loaded[instrument];
+  stopTabEdit();
+  $('tab-edit').focus();
+}
+
+async function revertTab() {
+  if (!confirm('手で直したところをすべて取り消して、採譜した結果に戻しますか？')) return;
+  const { songId, instrument } = tab.editing;
+  try { await post(songId, `reset-${TAB_KINDS[instrument].path}`); } catch (e) { setText('tab-error', e.message); return; }
+  delete tab.loaded[instrument];
+  stopTabEdit();
+  $('tab-edit').focus();
+}
+
 async function startTab() {
   const song = currentSong(), available = Object.keys(TAB_KINDS).filter(i => song.stems.includes(i));
   const instrument = available.includes(tab.instrument) ? tab.instrument : available[0];
+  if (tab.loaded[instrument]?.edited && !confirm('採譜し直すと、手で直したタブ譜は消えます。よろしいですか？')) return;
   tab.open = true; // 進み具合が見えるようにする
   try { await post(selected, TAB_KINDS[instrument].path); } catch (e) { alert(e.message); }
   await refresh();
@@ -1095,7 +1338,7 @@ function renderSongs() {
       if (song.progress) bar.value = song.progress;
       button.append(bar);
     }
-    button.onclick = () => { selected = song.id; notice = ''; render(); };
+    button.onclick = () => { if (song.id !== selected && !leaveTabEditor()) return; selected = song.id; notice = ''; render(); };
     li.append(button);
     if (setlist) { // セットリストの中での並べ替えと、外す操作
       const tools = document.createElement('span');
@@ -1162,6 +1405,7 @@ async function remove(song) {
 }
 
 async function addFiles(files) {
+  if (!leaveTabEditor()) return; // 追加した曲を選ぶので、直している途中のタブ譜を確かめる
   const model = $('model').value;
   for (const file of files) {
     // 著作権保護（DRM）付きの形式は、送る前に知らせる（中身で見分けるものは、受け取ったあとにサーバーが断る）
@@ -1373,10 +1617,30 @@ $('tab-guitar').onclick = () => chooseTab('guitar');
 $('tab-bass').onclick = () => chooseTab('bass');
 $('tab-staff').onpointerdown = e => {
   if (!tab.page) return;
-  const box = $('tab-staff').getBoundingClientRect(), left = 26;
-  const ratio = Math.max(0, Math.min(1, (e.clientX - box.left - left) / (box.width - left - 4)));
-  player.seek(tab.page.start + ratio * (tab.page.end - tab.page.start));
+  if (tab.editing) { // 音を選ぶ。空いた所なら、選ぶのをやめてその位置へ移動する
+    const hit = tabNoteAt(e);
+    selectTabNote(hit.note);
+    if (!hit.note) player.seek(hit.time);
+    return;
+  }
+  const box = $('tab-staff').getBoundingClientRect();
+  player.seek(tabScale(box.width, box.height, tab.page, 2).time(e.clientX - box.left));
 };
+$('tab-staff').ondblclick = e => {
+  if (!tab.editing) return;
+  const hit = tabNoteAt(e);
+  if (!hit.note) addTabNote(hit.time, hit.string);
+};
+$('tab-staff').onkeydown = tabKeydown;
+$('tab-edit').onclick = startTabEdit;
+$('tab-save').onclick = saveTab;
+$('tab-cancel').onclick = () => { if (leaveTabEditor()) $('tab-edit').focus(); };
+$('tab-revert').onclick = revertTab;
+$('tab-add').onclick = () => addTabNote(player.position, tab.editing.selected?.string ?? 1);
+$('tab-delete').onclick = deleteTabNote;
+$('tab-undo').onclick = undoTab;
+$('tab-prev').onclick = () => turnTabPage(-1);
+$('tab-next').onclick = () => turnTabPage(1);
 $('settings').onclick = openSettings;
 $('settings-cancel').onclick = () => $('settings-dialog').close();
 $('settings-apply').onclick = () => changeLibrary($('settings-path').value);

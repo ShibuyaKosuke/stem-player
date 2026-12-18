@@ -90,9 +90,23 @@
       <ol id="tab-notes" class="sr-only" aria-label="表示中のタブ譜の音"></ol>
       <div id="tab-side">
         <span id="tab-note"></span>
+        <button id="tab-edit" hidden title="音のフレット・弦・時刻を直したり、音を足したり消したりします">タブ譜を直す</button>
         <button id="tab-start" hidden title="ステムから音を聞き取って、タブ譜を自動で作ります（Mac内で処理）">採譜する</button>
         <button id="tab-retry" hidden>もう一度採譜する</button>
         <button id="tab-redo" hidden title="タブ譜を捨てて、もう一度採譜します">採譜し直す</button>
+      </div>
+      <div id="tab-editor" hidden role="toolbar" aria-label="タブ譜の編集" aria-controls="tab-staff">
+        <button id="tab-prev" aria-label="前のページ" title="前のページ（PageUp）">◀&#xFE0E;</button>
+        <button id="tab-next" aria-label="次のページ" title="次のページ（PageDown）">▶&#xFE0E;</button>
+        <button id="tab-add" title="再生位置に音を足します（N）。タブ譜の空いた所をダブルクリックしても足せます">音を足す</button>
+        <button id="tab-delete" title="選んだ音を消します（Delete）">消す</button>
+        <button id="tab-undo" title="直前の操作を取り消します（⌘Z）">元に戻す</button>
+        <button id="tab-revert" title="手で直したところをすべて捨てて、採譜した結果に戻します">採譜の結果に戻す</button>
+        <span id="tab-selected" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button id="tab-cancel">やめる</button>
+        <button id="tab-save" class="primary">保存</button>
+        <p id="tab-help">音をクリックして選び、←→ で前後の音、↑↓ で同じ音のまま弦を移す、数字でフレット、Shift+↑↓ でフレットを1つずつ、Shift+←→ で時刻、[ ] で長さ、Delete で消す。<span id="tab-error" role="alert"></span></p>
       </div>
     </div>
     <div id="lanes"><div id="playhead"></div><div id="region" hidden></div></div>
@@ -210,6 +224,7 @@
 </dialog>
 <div id="drop" hidden>ここにドロップして追加</div>
 <script src="chords.js"></script>
+<script src="tabedit.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
