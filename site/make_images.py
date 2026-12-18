@@ -197,6 +197,37 @@ def split_svg():
     print(f"split.svg {len(svg) // 1024}KB")
 
 
+OG_HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@700;900&display=block">
+<style>
+body { margin:0; width:1200px; height:630px; background:#16191d; color:#e8eaec; overflow:hidden;
+  font-family:"Zen Kaku Gothic New", sans-serif; }
+.brand { position:absolute; left:72px; top:60px; display:flex; align-items:center; gap:16px; font-weight:700; font-size:34px; }
+.brand img { width:52px; height:52px; border-radius:12px; }
+h1 { position:absolute; left:72px; top:132px; margin:0; font-weight:900; font-size:64px; line-height:1.22; }
+.split { position:absolute; left:72px; bottom:30px; width:960px; }
+</style></head><body>
+<div class="brand"><img src="ICON">Stem Player</div>
+<h1>好きな曲を、<br>パートに分けて練習する。</h1>
+<img class="split" src="SPLIT">
+</body></html>"""
+
+
+def og_image(browser):
+    """SNS でリンクを共有したときのカード画像（1200×630）。"""
+    page = browser.new_page(viewport={"width": 1200, "height": 630})
+    html = OG_HTML.replace("ICON", (OUT / "icon.svg").as_uri()).replace("SPLIT", (OUT / "split.svg").as_uri())
+    work = Path(tempfile.mkdtemp())
+    (work / "og.html").write_text(html, encoding="utf-8")
+    page.goto((work / "og.html").as_uri())
+    page.wait_for_function("document.fonts.status === 'loaded' && [...document.images].every(i => i.complete)")
+    page.wait_for_timeout(300)
+    Image.open(io.BytesIO(page.screenshot())).convert("RGB").save(OUT / "og.png", optimize=True)
+    print(f"og.png {(OUT / 'og.png').stat().st_size // 1024}KB")
+    page.close()
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def save(page, name, clip=None):
     png = page.screenshot(clip=clip)
     image = Image.open(io.BytesIO(png)).convert("RGB")
@@ -224,6 +255,7 @@ def main():
         with sync_playwright() as p:
             options = {"executable_path": os.environ["STEM_PLAYER_CHROME"]} if os.environ.get("STEM_PLAYER_CHROME") else {}
             browser = p.chromium.launch(**options)
+            og_image(browser)
             page = browser.new_page(viewport={"width": 1360, "height": 860}, device_scale_factor=2)
             page.goto(url)
             page.click(f"[data-song={SONGS[0][0]}]")
