@@ -135,6 +135,19 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #sections-error:empty { display:none; }
 #sections-dialog .actions { display:flex; justify-content:flex-end; }
 #section { max-width:130px; }
+#export-dialog { width:min(480px, 92vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
+#export-dialog::backdrop { background:#0009; }
+#export-form { display:grid; gap:12px; padding:18px 20px; }
+#export-form h2 { font-size:15px; margin:0; }
+#export-form p { margin:0; color:var(--dim); line-height:1.6; }
+#export-form fieldset { border:1px solid var(--line); border-radius:8px; margin:0; padding:8px 12px 10px; display:grid; gap:4px; }
+#export-form legend { color:var(--dim); font-size:12px; padding:0 4px; }
+#export-form label { display:flex; gap:6px; align-items:center; }
+#export-form label:has(input:disabled) { color:var(--dim); }
+#export-progress { color:var(--text) !important; }
+#export-progress:empty, #export-error:empty { display:none; }
+#export-error { color:#ff9a8c !important; }
+#export-form .actions { display:flex; gap:8px; justify-content:flex-end; }
 #name-dialog, #setlists-dialog { width:min(420px, 90vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
 #name-dialog::backdrop, #setlists-dialog::backdrop { background:#0009; }
 #name-form, #setlists-dialog .body { display:grid; gap:12px; padding:18px 20px; }

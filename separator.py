@@ -167,6 +167,36 @@ def is_protected(path):
     return bool(tags & DRM_TAGS) or "drm protected" in result.stderr.lower()
 
 
+# 書き出しの形式: (拡張子, コーデック, コンテナ, ビットレート)。WAVはそのまま
+EXPORT_FORMATS = {"wav": ("wav", None, None, None), "mp3": ("mp3", "libmp3lame", "mp3", 320000),
+                  "m4a": ("m4a", "aac", "ipod", 256000)}
+
+
+def encode(wav, target, fmt, title=None):
+    """書き出した WAV（44.1kHz・ステレオ）を、指定の形式にして target に書く。PyAV（FFmpeg）を使う。"""
+    import av
+    _, codec, container, bit_rate = EXPORT_FORMATS[fmt]
+    if codec is None:
+        shutil.copyfile(wav, target)
+        return
+    with av.open(str(wav)) as source, av.open(str(target), "w", format=container) as out:
+        if title:
+            out.metadata["title"] = title
+        stream = out.add_stream(codec, rate=44100, layout="stereo")
+        stream.bit_rate = bit_rate
+        resampler = av.AudioResampler(format=stream.codec_context.format, layout="stereo", rate=44100)
+
+        def put(frames):
+            for frame in frames:
+                for packet in stream.encode(frame):
+                    out.mux(packet)
+        for frame in source.decode(audio=0):
+            put(resampler.resample(frame))
+        put(resampler.resample(None))
+        for packet in stream.encode(None):
+            out.mux(packet)
+
+
 def decode(source, wav):
     """曲を、分割に使う 44.1kHz ステレオの WAV にする。PyAV（FFmpeg を同梱）で読むので、ffmpeg を別に入れなくてよい。"""
     import av

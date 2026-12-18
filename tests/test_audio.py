@@ -74,3 +74,46 @@ class DecodeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(av, "PyAV がないため")
+class EncodeTest(unittest.TestCase):
+    """書き出し（WAV を MP3・M4A にする）。"""
+    def setUp(self):
+        import soundfile
+        self.tmp = Path(tempfile.mkdtemp())
+        t = np.arange(44100 * 2) / 44100
+        self.wav = self.tmp / "mix.wav"
+        soundfile.write(self.wav, np.stack([np.sin(2 * np.pi * 440 * t), np.sin(2 * np.pi * 660 * t)], 1) * 0.4,
+                        44100, subtype="PCM_16")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def check(self, fmt, codec):
+        target = self.tmp / f"out.{fmt}"
+        separator.encode(self.wav, target, fmt, "テスト曲")
+        with av.open(str(target)) as container:
+            stream = container.streams.audio[0]
+            self.assertEqual((stream.codec_context.name.removesuffix("float"), stream.rate, stream.codec_context.channels),
+                             (codec, 44100, 2))
+            self.assertAlmostEqual(container.duration / 1e6, 2, delta=0.1)
+            self.assertEqual(container.metadata.get("title"), "テスト曲")
+        # 読み直すと、左右の音の高さが残っている
+        out = self.tmp / "back.wav"
+        separator.decode(target, out)
+        import soundfile
+        audio, _ = soundfile.read(out)
+        for channel, freq in ((0, 440), (1, 660)):
+            spectrum = np.abs(np.fft.rfft(audio[22050:66150, channel]))
+            self.assertAlmostEqual(np.argmax(spectrum) * 44100 / 44100, freq, delta=2)
+
+    def test_mp3(self):
+        self.check("mp3", "mp3")
+
+    def test_m4a(self):
+        self.check("m4a", "aac")
+
+    def test_wav(self):
+        separator.encode(self.wav, self.tmp / "out.wav", "wav")
+        self.assertEqual((self.tmp / "out.wav").read_bytes(), self.wav.read_bytes())
