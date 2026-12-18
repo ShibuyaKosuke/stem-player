@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stem Player — 好きな曲を、パートに分けて練習する</title>
+<meta name="description" content="曲をボーカル・ドラム・ベース・ギターに分けて、ひとつずつ消したり、遅くしたりして練習できるアプリ。コード・歌詞・タブ譜も自動で付きます。Mac と Windows で動く、無料のオープンソースです。">
+<meta property="og:title" content="Stem Player — 好きな曲を、パートに分けて練習する">
+<meta property="og:description" content="曲をパートに分けて、消したり遅くしたりして練習できる無料のアプリ。コード・歌詞・タブ譜も自動で付きます。">
+<meta property="og:image" content="images/main.webp">
+<meta property="og:type" content="website">
+<link rel="icon" href="images/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+  <nav class="nav" aria-label="サイト">
+    <a class="brand" href="./"><img src="images/icon.svg" alt="" width="28" height="28">Stem Player</a>
+    <a href="https://github.com/ShibuyaKosuke/stem-player/wiki">使い方</a>
+    <a href="https://github.com/ShibuyaKosuke/stem-player">GitHub</a>
+  </nav>
+  <div class="hero-text">
+    <h1><span>好きな曲を、</span><span>パートに分けて</span><span>練習する。</span></h1>
+    <p class="lead">曲をボーカル・ドラム・ベース・ギターに分けて、自分のパートだけ消したり、ゆっくりにしたり。コードと歌詞、タブ譜も自動で付きます。Mac と Windows で動く、無料のアプリです。</p>
+    <p class="actions">
+      <a class="button primary" href="#install">インストールの手順</a>
+      <a class="button" href="https://github.com/ShibuyaKosuke/stem-player">GitHub で見る</a>
+    </p>
+  </div>
+  <img class="split" src="images/split.svg" alt="混ざった1本の音が、ボーカル・ドラム・ベース・ギターの4本に分かれていく図" width="1200" height="340">
+</header>
+
+<main>
+  <figure class="shot shot-main">
+    <img src="images/main.webp" alt="Stem Player の画面。上にコード・歌詞・ギターのタブ譜、下にボーカル・ドラム・ベース・ギターの波形が並び、ギターがミュートされ、サビがリピートされている" width="2720" height="1720">
+    <figcaption>ギターをミュートして、サビ（13〜16小節）を 85% の速さでくり返しているところ。</figcaption>
+  </figure>
+
+  <section class="features" aria-labelledby="features-title">
+    <h2 id="features-title">練習に使える機能</h2>
+
+    <div class="feature-pair">
+    <div class="feature">
+      <div class="feature-text">
+        <h3>パートに分けて、聴き分ける</h3>
+        <p>曲のファイルを入れると、ボーカル・ドラム・ベース・その他の4パート、またはギターとピアノも分けた6パートに分割します。分けたパートは同時に再生され、ずれません。</p>
+        <ul>
+          <li>パートごとに、ミュート・ソロ・音量・左右の位置</li>
+          <li>自分のパートを消して、バンドの音に合わせて弾く・歌う</li>
+          <li>ひとつのパートだけを聴いて、細かいフレーズを耳コピする</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <h3>速さとキーを変えて、くり返す</h3>
+        <p>難しい所は、音の高さを変えずにゆっくりに。キーは速さを変えずに半音ずつ上下できます。</p>
+        <ul>
+          <li>速さは 50〜150%、キーは上下6半音まで</li>
+          <li>小節を選んで区間リピート。「サビ」「ソロ」と名前を付けて保存し、1〜9 キーで呼び出す</li>
+          <li>曲の拍に合わせたクリックと、曲の頭のカウントイン</li>
+        </ul>
+      </div>
+    </div>
+    </div>
+
+    <div class="feature with-image">
+      <div class="feature-text">
+        <h3>コード・歌詞・タブ譜を見ながら</h3>
+        <p>小節とコードを自動で調べ、歌詞を書き起こし、ギターとベースのタブ譜を作ります。再生に合わせて、今の所が光ります。</p>
+        <ul>
+          <li>コードは表示するキーに合わせて移調</li>
+          <li>タブ譜は弾きやすい弦とフレットを選び、半音下げ・ドロップD・カポにも対応</li>
+          <li>自動なので間違いもあります。コード・歌詞・タブ譜は、どれも手で直せます</li>
+        </ul>
+      </div>
+      <img src="images/tab.webp" alt="今の小節のコード、歌詞の今の行と次の行、ギターのタブ譜が並んだ画面" width="2200" height="638" loading="lazy">
+    </div>
+
+    <div class="feature with-image">
+      <div class="feature-text">
+        <h3>スタジオやライブに持ち出す</h3>
+        <p>聴いているとおりの音をファイルにしたり、ステージで大きな文字のコードと歌詞を出したりできます。</p>
+        <ul>
+          <li>ギター抜きなどの音源や、遅くした練習用の音源を WAV・MP3・M4A で書き出す</li>
+          <li>ステージ画面は、セットリストの順にフットスイッチ（ページめくりペダル）で曲を送れる</li>
+          <li>ライブラリを iCloud Drive や Dropbox に置けば、ほかのパソコンでも同じ曲を使える</li>
+        </ul>
+      </div>
+      <img src="images/stage.webp" alt="黒い全画面に、今の小節のコード Am と次の小節のコード、今の歌詞の行が大きく表示されたステージ画面" width="2720" height="1720" loading="lazy">
+    </div>
+  </section>
+
+  <section class="facts" aria-labelledby="facts-title">
+    <h2 id="facts-title">使う前に知っておくこと</h2>
+    <dl>
+      <div>
+        <dt>曲は、どこにも送りません</dt>
+        <dd>分割・書き起こし・採譜は、すべてお使いのパソコンの中で行います。インターネットを使うのは、初めて使うときに分割や書き起こしのモデルを取ってくるときだけです。</dd>
+      </div>
+      <div>
+        <dt>無料で、ソースコードを公開しています</dt>
+        <dd>MIT ライセンスのオープンソースです。不具合や要望は GitHub の Issues で受け付けています。</dd>
+      </div>
+      <div>
+        <dt>使える曲</dt>
+        <dd>MP3・M4A・WAV・FLAC など、手元にある曲のファイル。Apple Music などの、著作権保護（DRM）の付いた曲は分割できません。</dd>
+      </div>
+      <div>
+        <dt>分割にかかる時間</dt>
+        <dd>曲の長さとパソコンの性能によって、数十秒から数分。Apple シリコンの Mac は GPU を使って分割します。Windows でも、NVIDIA の GPU があれば速くなります。分割している間も、ほかの曲を練習できます。</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section class="install" id="install" aria-labelledby="install-title">
+    <h2 id="install-title">インストール</h2>
+    <p>今はアプリをこちらで組み立てて配っていないので、少しだけコマンドを使います。どちらも、最初の1回だけです。</p>
+    <div class="platforms">
+      <div class="platform">
+        <h3>Mac</h3>
+        <p class="requires">Apple シリコン（M1 以降）の Mac、macOS 14 以降</p>
+        <ol>
+          <li>
+            <p><a href="https://brew.sh/ja/">Homebrew</a> を入れてから、ターミナルで uv を入れます。</p>
+            <pre><code>brew install uv</code></pre>
+          </li>
+          <li>
+            <p><a href="https://github.com/ShibuyaKosuke/stem-player/archive/refs/heads/main.zip">Stem Player をダウンロード</a>して、好きな場所に展開します。</p>
+          </li>
+          <li>
+            <p>ターミナルで展開したフォルダに移り、アプリを作ります。</p>
+            <pre><code>cd ~/Downloads/stem-player-main
+./make_app.sh</code></pre>
+            <p>フォルダの中に「Stem Player」ができるので、ダブルクリックで起動します。</p>
+          </li>
+        </ol>
+      </div>
+      <div class="platform">
+        <h3>Windows</h3>
+        <p class="requires">64ビットの Windows 10 / 11</p>
+        <ol>
+          <li>
+            <p>PowerShell で uv を入れます。</p>
+            <pre><code>winget install --id=astral-sh.uv -e</code></pre>
+          </li>
+          <li>
+            <p><a href="https://github.com/ShibuyaKosuke/stem-player/archive/refs/heads/main.zip">Stem Player をダウンロード</a>して、好きな場所に展開します。</p>
+          </li>
+          <li>
+            <p>展開したフォルダの <code>make_app.cmd</code> をダブルクリックします。デスクトップとスタートメニューに「Stem Player」ができます。</p>
+          </li>
+        </ol>
+      </div>
+    </div>
+    <p class="more">詳しい手順や、うまくいかないときは <a href="https://github.com/ShibuyaKosuke/stem-player/wiki/インストール">Wiki のインストール</a>と<a href="https://github.com/ShibuyaKosuke/stem-player/wiki/困ったとき">困ったとき</a>を見てください。</p>
+  </section>
+</main>
+
+<footer class="footer">
+  <p>Stem Player は <a href="https://github.com/ShibuyaKosuke">ShibuyaKosuke</a> が作っているオープンソースのアプリです（MIT ライセンス）。</p>
+  <p>分割に <a href="https://github.com/adefossez/demucs">Demucs</a>、拍の検出に <a href="https://github.com/CPJKU/beat_this">Beat This!</a>、歌詞の書き起こしに <a href="https://github.com/SYSTRAN/faster-whisper">faster-whisper</a>、タブ譜の採譜に <a href="https://github.com/spotify/basic-pitch">Basic Pitch</a>（Apache License 2.0）を使っています。このページの画面写真の曲と歌詞は、説明のために作った架空のものです。</p>
+</footer>
+</body>
+</html>

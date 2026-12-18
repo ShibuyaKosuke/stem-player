@@ -1,0 +1,104 @@
+/* Stem Player 紹介ページ
+   色: アプリの画面（--console）と、パートの色（ボーカル・ドラム・ベース・ギター）をそのまま使う。
+   パートの色は、先頭の図でパートを表すときだけに使い、飾りには使わない。 */
+:root {
+  --console: #16191d;
+  --console-text: #e8eaec;
+  --console-dim: #9aa3ad;
+  --paper: #f5f6f8;
+  --ink: #1d232b;
+  --muted: #59636e;
+  --rule: #d6dbe1;
+  --amber: #f2b84b;
+  --link: #1f5fa8;
+  --measure: 38em;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font: 400 17px/1.85 "Zen Kaku Gothic New", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  font-feature-settings: "palt" 0;
+}
+img { max-width: 100%; height: auto; display: block; }
+a { color: var(--link); text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; border-radius: 4px; }
+code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .86em; }
+
+/* ---- 先頭（アプリの画面と同じ暗い色） ---- */
+.hero { background: var(--console); color: var(--console-text); padding: 0 clamp(20px, 5vw, 64px) clamp(120px, 16vw, 220px); }
+.nav { display: flex; align-items: center; gap: 28px; max-width: 1180px; margin: 0 auto; padding: 22px 0; font-size: 15px; }
+.nav a { color: var(--console-dim); text-decoration: none; }
+.nav a:hover { color: var(--console-text); }
+.nav .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; color: var(--console-text); font-weight: 700; font-size: 17px; }
+.brand img { border-radius: 7px; }
+.hero-text { max-width: 1180px; margin: clamp(40px, 8vw, 96px) auto 0; }
+.hero h1 {
+  margin: 0; font-weight: 900; line-height: 1.22; letter-spacing: .01em;
+  font-size: clamp(36px, 6.4vw, 84px); font-feature-settings: "palt" 1;
+}
+/* 見出しは文節の途中で折り返さない（「パートに分けて／練習する。」の所でだけ改行する） */
+.hero h1 span { display: inline-block; }
+.hero h1 span:first-child { display: block; }
+h2, h3, .lead, .feature p, .facts dd { word-break: auto-phrase; }
+.lead { max-width: 33em; margin: 28px 0 0; color: #c9ced4; font-size: clamp(16px, 1.7vw, 19px); }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 32px 0 0; }
+.button {
+  display: inline-block; padding: 12px 22px; border-radius: 8px; border: 1px solid #3a414a;
+  color: var(--console-text); text-decoration: none; font-weight: 700; font-size: 16px; line-height: 1.4;
+}
+.button:hover { background: #262b31; text-decoration: none; }
+.button.primary { background: var(--amber); border-color: var(--amber); color: #2a1f05; }
+.button.primary:hover { background: #ffca63; }
+.split { width: 100%; max-width: 1180px; margin: clamp(48px, 7vw, 88px) auto 0; }
+
+/* ---- 画面写真（先頭の下に重ねる） ---- */
+main { padding: 0 clamp(20px, 5vw, 64px); }
+.shot { margin: 0; }
+.shot img { border-radius: 10px; box-shadow: 0 1px 0 #ffffff14 inset, 0 24px 60px -20px #0d10146b; }
+.shot-main { max-width: 1180px; margin: calc(-1 * clamp(96px, 13vw, 190px)) auto 0; }
+.shot-main img { border: 1px solid #2b3138; }
+figcaption { margin-top: 14px; color: var(--muted); font-size: 15px; }
+
+/* ---- 本文 ---- */
+section { max-width: 1180px; margin: 0 auto; padding: clamp(72px, 10vw, 128px) 0 0; }
+h2 { margin: 0 0 8px; font-weight: 900; font-size: clamp(26px, 3.2vw, 38px); line-height: 1.35; font-feature-settings: "palt" 1; }
+h3 { margin: 0 0 10px; font-weight: 700; font-size: clamp(20px, 2.1vw, 24px); line-height: 1.45; }
+section > p { max-width: var(--measure); color: var(--muted); }
+
+.feature { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; padding: 40px 0; border-top: 1px solid var(--rule); }
+.features h2 { margin-bottom: 32px; }
+.feature-text { max-width: var(--measure); }
+.feature p { margin: 0 0 12px; }
+.feature ul { margin: 0; padding-left: 1.2em; color: var(--muted); }
+.feature li + li { margin-top: 4px; }
+.feature img { border-radius: 8px; border: 1px solid #2b3138; }
+@media (min-width: 900px) {
+  .feature.with-image { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: start; }
+  /* 画像のない2つは、横に並べる */
+  .feature-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; }
+}
+
+.facts dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 56px; margin: 32px 0 0; }
+.facts dl > div { padding: 24px 0; border-top: 1px solid var(--rule); }
+.facts dt { font-weight: 700; font-size: 19px; }
+.facts dd { margin: 6px 0 0; color: var(--muted); max-width: var(--measure); }
+@media (min-width: 900px) { .facts dl { grid-template-columns: 1fr 1fr; } }
+
+.platforms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px 56px; margin-top: 32px; }
+@media (min-width: 900px) { .platforms { grid-template-columns: 1fr 1fr; } }
+.platform { border-top: 3px solid var(--ink); padding-top: 18px; }
+.platform h3 { margin-bottom: 2px; }
+.requires { margin: 0 0 18px; color: var(--muted); font-size: 15px; }
+.platform ol { margin: 0; padding-left: 1.4em; }
+.platform li { padding-left: .3em; margin-bottom: 18px; }
+.platform li::marker { font-weight: 900; }
+.platform li p { margin: 0 0 8px; }
+pre { margin: 0 0 8px; padding: 12px 16px; background: var(--console); color: var(--console-text); border-radius: 8px; overflow-x: auto; line-height: 1.6; }
+p code { background: #e6e9ed; padding: .1em .35em; border-radius: 4px; }
+.more { margin-top: 8px; }
+
+.footer { max-width: 1180px; margin: clamp(80px, 10vw, 128px) auto 0; padding: 32px clamp(20px, 5vw, 64px) 56px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 14px; }
+.footer p { max-width: 52em; margin: 0 0 8px; }
+@media (min-width: 1308px) { .footer { padding-left: 0; padding-right: 0; } }

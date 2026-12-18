@@ -226,7 +226,9 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #tab.is-editing #tab-side { display:none; }
 #tab-tuning-row { display:flex; gap:4px; }
 #tab-tuning-row[hidden] { display:none; }
-#tab-tuning-row select { font-size:12px; padding:3px 6px; }
+#tab-tuning-row select { font-size:12px; padding:3px 6px; min-width:0; }
+#tab-tuning { width:150px; } /* 選択肢が長いので、横の欄からはみ出してタブ譜に重ならないようにする */
+#tab-capo { width:84px; }
 #tab-editor { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; }
 #tab-editor button { padding:3px 10px; }
 #tab-editor .spacer { flex:1; }
