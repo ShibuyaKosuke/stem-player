@@ -4,6 +4,7 @@ CI の「DeFormer を試す」で、本物の Mac・Windows で動かす。結�
 使い方: uv run --with "deformer @ git+https://github.com/facebookresearch/DeFormer@<コミット>" --with psutil \\
           python tests/try_deformer.py [s m]
 """
+import faulthandler
 import hashlib
 import os
 import platform
@@ -20,7 +21,12 @@ import torch  # noqa: E402
 
 BASE = "https://huggingface.co/facebook/DeFormer/resolve/main/"
 CACHE = Path(os.environ.get("DEFORMER_CACHE", Path.home() / ".cache" / "stem-player" / "deformer"))
-SECONDS = 60
+SECONDS = int(os.environ.get("DEFORMER_SECONDS", 30))
+faulthandler.enable()
+
+
+def log(*args):
+    print(f"[{time.strftime('%H:%M:%S')}] {psutil.Process().memory_info().rss / 1e9:.1f}GB", *args, flush=True)
 
 
 def download(name):
@@ -59,12 +65,26 @@ def device():
 def run(name, dev, wav, rate):
     from deformer.inference import Separator, load_model
     process = psutil.Process()
+    path = download(f"deformer_{name}.pt")
+    log(f"deformer_{name}: {dev} に読み込みます")
     start = time.time()
-    model = load_model(download(f"deformer_{name}.pt"), dev)
+    model = load_model(path, dev)
     loaded = time.time() - start
+    log(f"読み込み {loaded:.1f}秒。分割します")
     separator = Separator(model, overlap=0.5, batch_size=1)
+    windows = len(separator._window_starts(wav.shape[-1]))
+    done = [0]
+
+    def count(*_):
+        done[0] += 1
+        if done[0] == 1 or done[0] % 5 == 0:
+            log(f"  {done[0]} / {windows} 区切り（{time.time() - start:.1f}秒）")
+    hook = model.register_forward_hook(count)
     start = time.time()
-    stems = separator.separate(wav, rate)
+    try:
+        stems = separator.separate(wav, rate)
+    finally:
+        hook.remove()
     if dev == "mps":
         torch.mps.synchronize()
     took = time.time() - start
