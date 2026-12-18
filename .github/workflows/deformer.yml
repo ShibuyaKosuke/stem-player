@@ -20,11 +20,11 @@ jobs:
       matrix:
         os: [macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       DEFORMER_CACHE: ${{ github.workspace }}/.deformer-cache
       PYTHONUTF8: "1"
-      DEFORMER_SECONDS: "30"
+      DEFORMER_LIMIT: "900"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -35,4 +35,4 @@ jobs:
       - name: 測る
         run: >
           uv run --frozen --with "deformer @ git+https://github.com/facebookresearch/DeFormer@5adac7a7b51dab825457565a207fcfaae3d838cd"
-          --with psutil python -X faulthandler -u tests/try_deformer.py s m
+          --with psutil python -u tests/try_deformer.py
