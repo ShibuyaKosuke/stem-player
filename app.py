@@ -20,6 +20,7 @@ from separator import Library  # noqa: E402
 WEB = Path(__file__).parent / "web"
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
          "/chords.js": ("chords.js", "text/javascript"),
+         "/tabedit.js": ("tabedit.js", "text/javascript"),
          "/engine.js": ("engine.js", "text/javascript"),
          "/style.css": ("style.css", "text/css")}
 library = Library()
@@ -74,9 +75,8 @@ class Handler(BaseHTTPRequestHandler):
             if data := library.lyrics(parts[2]):
                 return self.reply(data)
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] in ("tab", "bass-tab"):
-            file = library.tab_path(parts[2], "bass" if parts[3] == "bass-tab" else "guitar")
-            if file and file.exists():
-                return self.send_body(file.read_bytes(), "application/json")
+            if data := library.tab(parts[2], "bass" if parts[3] == "bass-tab" else "guitar"):
+                return self.reply(data)
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "chords":
             if data := library.chords(parts[2]):
                 return self.reply(data)
@@ -149,6 +149,16 @@ class Handler(BaseHTTPRequestHandler):
             if action == "reset-lyrics" and library.reset_lyrics(song_id):
                 return self.reply({"ok": True})
             if action == "transcribe" and library.transcribe(song_id):
+                return self.reply({"ok": True})
+            if action in ("edit-tab", "edit-bass-tab"):
+                try:
+                    if library.edit_tab(song_id, "bass" if action == "edit-bass-tab" else "guitar",
+                                        self.read_json().get("notes")):
+                        return self.reply({"ok": True})
+                except (AttributeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
+            if action in ("reset-tab", "reset-bass-tab") and library.reset_tab(
+                    song_id, "bass" if action == "reset-bass-tab" else "guitar"):
                 return self.reply({"ok": True})
             if action in ("tab", "bass-tab") and library.transcribe_tab(song_id, "bass" if action == "bass-tab" else "guitar"):
                 return self.reply({"ok": True})

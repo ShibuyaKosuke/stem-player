@@ -200,6 +200,8 @@ def device():
     return None
 # 楽器ごとのタブ譜の項目名（曲の情報のキーと、結果のファイル名）。ギターは以前の版との互換のため "tab"
 TABS = {"guitar": "tab", "bass": "bass_tab"}
+TAB_FRETS = {"guitar": 22, "bass": 20}  # tab.py の INSTRUMENTS と同じ
+MAX_TAB_NOTES = 20000
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
 
 
@@ -308,6 +310,61 @@ class Library:
         with self.lock:
             song = self.songs.get(song_id)
             return LIBRARY / song_id / f"{kind}.json" if song and song[kind] == "done" else None
+
+    def tab(self, song_id, instrument="guitar"):
+        """タブ譜。手で直していれば直した音符を返す（editedがTrue）。
+        直した音符のうち、採譜の結果にないもの（変えた・足したもの）には edited: True を付ける。"""
+        with self.lock:
+            path = self.tab_path(song_id, instrument)
+            if not path or not path.exists():
+                return None
+            data = json.loads(path.read_text(encoding="utf-8"))
+            edits = path.with_name(f"{TABS[instrument]}_edits.json")
+            notes = json.loads(edits.read_text(encoding="utf-8")) if edits.exists() else None
+        data["edited"] = notes is not None
+        if notes is not None:
+            key = lambda n: (n["start"], n["end"], n["string"], n["fret"])
+            original = {key(n) for n in data["notes"]}
+            data["notes"] = [{**n, "edited": True} if key(n) not in original else n for n in notes]
+        return data
+
+    def edit_tab(self, song_id, instrument, notes):
+        """手で直したタブ譜の音符の全体を保存する。各音符は { start, end, string, fret }（秒、1弦が1）。
+        音の高さ（pitch）は、弦とフレットからこちらで計算する。"""
+        if instrument not in TABS or not isinstance(notes, list) or len(notes) > MAX_TAB_NOTES:
+            raise ValueError("タブ譜の値が正しくありません")
+        with self.lock:
+            path = self.tab_path(song_id, instrument)
+            if not path or not path.exists():
+                return False
+            tuning = json.loads(path.read_text(encoding="utf-8"))["tuning"]
+            clean = []
+            for note in notes:
+                try:
+                    start, end = float(note["start"]), float(note["end"])
+                    string, fret = note["string"], note["fret"]
+                    amplitude = float(note.get("amplitude", 0.5))
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    raise ValueError("タブ譜の値が正しくありません")
+                if (not (0 <= start < end < 1e6) or type(string) is not int or type(fret) is not int
+                        or not 1 <= string <= len(tuning) or not 0 <= fret <= TAB_FRETS[instrument]
+                        or not 0 <= amplitude <= 1):
+                    raise ValueError("タブ譜の値が正しくありません")
+                clean.append({"start": round(start, 3), "end": round(end, 3),
+                              "pitch": tuning[len(tuning) - string] + fret, "amplitude": round(amplitude, 3),
+                              "string": string, "fret": fret})
+            clean.sort(key=lambda n: (n["start"], n["string"]))
+            self._write(path.with_name(f"{TABS[instrument]}_edits.json"), clean)
+        return True
+
+    def reset_tab(self, song_id, instrument="guitar"):
+        """手で直したタブ譜を捨て、採譜した結果に戻す。"""
+        with self.lock:
+            path = self.tab_path(song_id, instrument)
+            if not path:
+                return False
+            path.with_name(f"{TABS[instrument]}_edits.json").unlink(missing_ok=True)
+        return True
 
     def chords(self, song_id):
         """拍ごとのコード。手で直した拍は、検出結果と置き換えて返す。"""
