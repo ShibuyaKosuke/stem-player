@@ -62,8 +62,25 @@ def device():
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
+def patch_rotate():
+    """Windows の PyTorch 2.8（CPU）で、RoPE の回転（RotaryEmbedding.rotate）がアクセス違反で落ちる。
+    並べ替えたまま（連続でない）のテンソルを、飛び飛びに切り出して重ねているのが原因らしいので、
+    先に連続にしてから、同じ計算をする。"""
+    import torch
+    from deformer.model import layers
+
+    def rotate(x, cos, sin):
+        x = x.contiguous()
+        pairs = x.unflatten(-1, (-1, 2))
+        x_rot = torch.stack((-pairs[..., 1], pairs[..., 0]), dim=-1).flatten(-2)
+        return x * cos.to(x.dtype) + x_rot * sin.to(x.dtype)
+    layers.RotaryEmbedding.rotate = staticmethod(rotate)
+
+
 def run(name, dev, wav, rate):
     from deformer.inference import Separator, load_model
+    if os.environ.get("DEFORMER_PATCH_ROTATE", "1") == "1":
+        patch_rotate()
     process = psutil.Process()
     path = download(f"deformer_{name}.pt")
     log(f"deformer_{name}: {dev} に読み込みます")
