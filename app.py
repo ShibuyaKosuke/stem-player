@@ -30,7 +30,7 @@ PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/style.css": ("style.css", "text/css")}
 library = Library()
 chosen_folder = None  # 曲をまとめて追加するために、画面で選んだフォルダ。この中のファイルだけを、場所の指定で追加できる
-menu = None  # Mac のメニューバー（macmenu モジュール。ほかの OS と --serve のときはなし）
+menu = None  # メニューバー（Mac は macmenu、Windows は winmenu モジュール。ほかの OS と --serve のときはなし）
 window = None  # ネイティブのウィンドウ（--serve のときはなし）。フォルダを選ぶ画面に使う
 
 
@@ -130,6 +130,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"ok": True})
             except (KeyError, TypeError, ValueError) as e:
                 return self.reply({"error": str(e)}, 400)
+        if url.path == "/api/window":  # 画面で押した F11 など（Windows）
+            action = getattr(menu, "window_action", None)
+            if action:
+                try:
+                    action(self.read_json()["action"])
+                    return self.reply({"ok": True})
+                except (KeyError, TypeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
         if url.path == "/api/folder/choose":
             return self.choose_song_folder()
         if url.path == "/api/folder/add":
@@ -450,7 +458,11 @@ def main():
                 window.events.shown += lambda: menu.install(window, version(), library.shutdown)
                 window.events.loaded += lambda: window.evaluate_js("connectMenu()")  # 読み込み直したときも、つなぎ直す
             elif sys.platform == "win32":
+                import winmenu as menu
                 window.events.shown += set_windows_icon
+                window.events.shown += lambda: menu.install(window, version())
+                # Ctrl のショートカットは画面が受け取る（WebView2 で押したキーは、メニューに届かない）
+                window.events.loaded += lambda: window.evaluate_js(f"connectMenu({json.dumps(menu.KEYS)})")
             webview.start()
     except KeyboardInterrupt:
         pass

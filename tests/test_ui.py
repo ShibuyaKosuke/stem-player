@@ -26,6 +26,7 @@ separator.LIBRARY = _empty
 os.environ.setdefault("STEM_PLAYER_SETTINGS", str(_empty / "settings.json"))
 import app  # noqa: E402
 import fixture  # noqa: E402
+import winmenu  # noqa: E402
 import jscoverage  # noqa: E402
 
 try:
@@ -135,10 +136,11 @@ class UiTest(unittest.TestCase):
         self.page.wait_for_function("!player.playing")
 
     def test_menu_bar(self):
-        # macmenu.py（AppKit が要る）の項目と、画面の操作の番号がそろっているか
+        # macmenu.py（AppKit が要る）と winmenu.py の項目と、画面の操作の番号がそろっているか
         source = (Path(app.__file__).parent / "macmenu.py").read_text(encoding="utf-8")
         names = set(re.findall(r'\("[^"]+", "([a-z][a-z-]*)"', source))
         self.assertEqual(names, set(self.js("Object.keys(MENU)")) - {"section"})
+        self.assertEqual(winmenu.names(), names, "Windows も Mac と同じ操作")
         can = lambda name: self.js(f"menuState().items['{name}'].can")
         self.assertTrue(can("add"))
         self.assertFalse(can("play"), "曲を開いていない")
@@ -172,6 +174,33 @@ class UiTest(unittest.TestCase):
                     break
                 self.page.wait_for_timeout(50)
             self.assertIn("items", menu.update.call_args[0][0])
+
+    def test_windows_menu_keys(self):
+        # Windows では、Ctrl のショートカットを画面が受け取る（WebView2 で押したキーは、メニューバーに届かない）
+        self.open_song()
+        self.js(f"connectMenu({json.dumps(winmenu.KEYS)})")
+        self.page.keyboard.press("Control+]")
+        self.page.keyboard.press("Control+Shift+]")
+        self.assertEqual(self.js("[player.rate, player.key]"), [1.05, 1])
+        self.page.keyboard.press("Control+[")
+        self.page.keyboard.press("Control+Shift+[")
+        self.assertEqual(self.js("[player.rate, player.key]"), [1, 0])
+        self.page.keyboard.press("Control+f")
+        self.assertEqual(self.js("document.activeElement.id"), "search")
+        self.page.keyboard.press("Control+Shift+S")
+        self.assertTrue(self.js("stage.open"))
+        self.page.keyboard.press("Control+Shift+S")
+        self.assertFalse(self.js("stage.open"))
+        windows = []
+        self.page.route("**/api/window", lambda route: (windows.append(route.request.post_data_json),
+                                                        route.fulfill(json={"ok": True})))
+        self.page.keyboard.press("F11")
+        for _ in range(50):
+            if windows:
+                break
+            self.page.wait_for_timeout(50)
+        self.assertEqual(windows, [{"action": "fullscreen"}])
+        self.assertEqual(self.js("keyName({ key: '<', ctrlKey: true, shiftKey: true, altKey: false })"), "Ctrl+Shift+,")
 
     def test_add_folder(self):
         folder = self.tmp / "アルバム"
