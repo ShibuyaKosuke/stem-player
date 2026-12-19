@@ -1971,13 +1971,15 @@ async function load(song) {
   $('title').textContent = song.title;
   const length = Math.max(...stems.map(s => s.l.length));
   player.duration = length / ctx.sampleRate;
-  player.tracks = song.stems.map((stem, i) => makeTrack(stem, { l: findPeaks(stems[i].l), r: findPeaks(stems[i].r) }));
+  laneEvents.abort();
+  laneEvents = new AbortController();
+  player.tracks = song.stems.map((stem, i) => makeTrack(stem, { l: findPeaks(stems[i].l), r: findPeaks(stems[i].r) }, song.id));
   player.send('load', { stems, onsets: findOnsets(stems, length), length }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
   player.sendMetronome(); // 読み込むとエンジンの拍は消えるので送り直す
   player.setRate(player.rate);
   player.setKey(player.key);
   showKey();
-  $('lanes').replaceChildren($('playhead'), $('region'), makeRuler(), ...player.tracks.map(t => t.lane));
+  $('lanes').replaceChildren($('playhead'), $('region'), makeRuler(), ...inStemOrder(player.tracks, song.stem_order).map(t => t.lane));
   sections.songId = null;
   syncSections();
   $('mixer').hidden = false;
@@ -2009,12 +2011,99 @@ function findPeaks(samples) {
 /** パンの表示。-1〜1を L100〜C〜R100 にする。 */
 const panLabel = pan => Math.abs(pan) < 0.005 ? 'C' : `${pan < 0 ? 'L' : 'R'}${Math.round(Math.abs(pan) * 100)}`;
 
-function makeTrack(stem, peaks) {
+/* ---------- パートの並べ替え ----------
+   並べ替えるのは画面のレーンだけ。player.tracks は音声側（engine.js）と同じ順のままにする。並びは曲ごとに保存する。 */
+/** 曲に保存した順に並べる。保存した順にないパートは、元の順のまま後ろに置く。 */
+function inStemOrder(tracks, order) {
+  const rank = t => { const i = (order ?? []).indexOf(t.stem); return i < 0 ? tracks.length : i; };
+  return [...tracks].sort((a, b) => rank(a) - rank(b));
+}
+
+const laneList = () => [...$('lanes').querySelectorAll('.lane')];
+
+/** 今のレーンの並びを、その曲に保存する。 */
+async function saveStemOrder(songId) {
+  const song = songs.find(s => s.id === songId), order = laneList().map(l => l.dataset.stem);
+  if (!song || order.join() === (song.stem_order ?? song.stems).join()) return;
+  song.stem_order = order;
+  try { await api(`/${songId}/stem-order`, { method: 'POST', body: JSON.stringify({ stems: order }) }); } catch (e) { alert(e.message); }
+}
+
+/** 隣のレーンと入れ替える（step: -1 で上、1 で下）。動かすのは隣の方なので、lane のフォーカスやドラッグは続く。 */
+function swapLane(lane, step) {
+  const other = step < 0 ? lane.previousElementSibling : lane.nextElementSibling;
+  if (!other?.classList.contains('lane')) return false;
+  if (step < 0) lane.after(other); else lane.before(other);
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    other.animate([{ translate: `0 ${step * lane.offsetHeight}px` }, { translate: '0 0' }], { duration: 140, easing: 'ease-out' });
+  }
+  return true;
+}
+
+function makeLaneDraggable(lane, songId) {
+  const head = lane.querySelector('.lane-head'), box = $('lanes');
+  let drag = null; // { id, startY, y, grab, before, moving }
+  const slotTop = l => box.getBoundingClientRect().top + box.clientTop + l.offsetTop - box.scrollTop;
+  const follow = () => {
+    if (!drag?.moving) return;
+    if (!lane.isConnected) { drag = null; return; } // ドラッグ中に曲が切り替わった
+    const view = box.getBoundingClientRect(), edge = 40;
+    if (drag.y < view.top + edge) box.scrollTop -= 8;
+    else if (drag.y > view.bottom - edge) box.scrollTop += 8;
+    const top = drag.y - drag.grab;
+    while (top - slotTop(lane) > lane.offsetHeight / 2 && swapLane(lane, 1));
+    while (top - slotTop(lane) < -lane.offsetHeight / 2 && swapLane(lane, -1));
+    const lanes = laneList();
+    const y = Math.max(slotTop(lanes[0]), Math.min(slotTop(lanes.at(-1)), top)) - slotTop(lane); // 端からはみ出さない
+    lane.style.translate = `0 ${y}px`;
+    requestAnimationFrame(follow);
+  };
+  const finish = keep => {
+    if (!drag) return;
+    const { moving, before } = drag;
+    drag = null;
+    if (!moving) return;
+    lane.classList.remove('dragging');
+    lane.style.translate = '';
+    if (!lane.isConnected) return;
+    if (keep) saveStemOrder(songId); else box.append(...before);
+  };
+  head.onpointerdown = e => {
+    if (e.button !== 0 || e.target.closest('.toggle')) return;
+    head.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, startY: e.clientY, y: e.clientY, grab: e.clientY - slotTop(lane), before: laneList(), moving: false };
+  };
+  head.onpointermove = e => {
+    if (drag?.id !== e.pointerId) return;
+    drag.y = e.clientY;
+    if (drag.moving || Math.abs(e.clientY - drag.startY) < 4) return;
+    drag.moving = true;
+    lane.classList.add('dragging');
+    follow();
+  };
+  head.onpointerup = () => finish(true);
+  head.onpointercancel = () => finish(false);
+  addEventListener('keydown', e => { // Esc で元の並びに戻す
+    if (e.key === 'Escape' && drag?.moving) { e.preventDefault(); finish(false); }
+  }, { signal: laneEvents.signal });
+  lane.querySelector('.grip').onkeydown = e => {
+    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || drag) return;
+    e.preventDefault();
+    if (!swapLane(lane, e.key === 'ArrowUp' ? -1 : 1)) return;
+    lane.scrollIntoView({ block: 'nearest' });
+    saveStemOrder(songId);
+  };
+}
+
+let laneEvents = new AbortController(); // 曲を開き直したら、前の曲のレーンの受け取りをやめる
+
+function makeTrack(stem, peaks, songId) {
   const [label, color] = STEMS[stem];
   const lane = document.createElement('div');
   lane.className = 'lane';
   lane.style.setProperty('--c', color);
-  lane.innerHTML = `<div class="strip"><div><strong>${label}</strong>
+  lane.innerHTML = `<div class="strip"><div class="lane-head" title="ドラッグで並べ替え">
+    <button class="grip" aria-label="${label}を並べ替え（上下の矢印キーで移動）" title="ドラッグで並べ替え（↑↓ キーでも動かせます）"></button><strong>${label}</strong>
     <button class="toggle mute" aria-pressed="false" aria-label="${label}をミュート" title="ミュート">M</button>
     <button class="toggle solo" aria-pressed="false" aria-label="${label}をソロ" title="ソロ">S</button></div>
     <input class="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="${label}の音量" title="音量">
@@ -2037,6 +2126,8 @@ function makeTrack(stem, peaks) {
   };
   pan.oninput = () => setPan(+pan.value);
   pan.ondblclick = panValue.onclick = () => setPan(0);
+  lane.dataset.stem = stem;
+  makeLaneDraggable(lane, songId);
   const wave = lane.querySelector('.wave');
   const seek = e => {
     const box = wave.getBoundingClientRect();
@@ -2268,7 +2359,7 @@ addEventListener('drop', e => { e.preventDefault(); $('drop').hidden = true; add
 let resizing;
 // 操作欄の折り返しでも波形の高さが変わるので、ウィンドウではなく波形の領域を監視する
 new ResizeObserver(() => {
-  const lanes = player.tracks.map(t => t.lane);
+  const lanes = laneList(); // 画面の並び
   const height = lanes.length ? lanes.at(-1).offsetTop + lanes.at(-1).offsetHeight + 'px' : '0';
   $('playhead').style.height = $('region').style.height = height;
   clearTimeout(resizing);

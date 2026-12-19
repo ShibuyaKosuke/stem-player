@@ -180,6 +180,48 @@ class UiTest(unittest.TestCase):
         self.page.locator(".lane .solo").nth(1).click()
         self.assertEqual(self.js("audibleTracks().map(t => t.stem)"), ["bass"], "ソロのパートだけが鳴る")
 
+    def lanes(self):
+        return self.js("laneList().map(l => l.dataset.stem)")
+
+    def drag_lane(self, stem, to, drop=True):
+        """パート名をつかみ、to のパートの所まで動かす。"""
+        head, target = (self.page.locator(f"[data-stem={s}] .lane-head strong").bounding_box() for s in (stem, to))
+        x = head["x"] + 5
+        self.page.mouse.move(x, head["y"] + 8)
+        self.page.mouse.down()
+        self.page.mouse.move(x, target["y"] + 8, steps=8)
+        self.page.wait_for_timeout(100)
+        if drop:
+            self.page.mouse.up()
+
+    def test_reorder_lanes(self):
+        self.open_song()
+        first, second, third = self.lanes()[:3]
+        rest = self.lanes()[3:]
+        self.drag_lane(first, third)
+        self.assertEqual(self.lanes(), [second, third, first, *rest])
+        self.page.wait_for_function("!document.querySelector('.lane.dragging')")
+        self.assertEqual(self.js("player.tracks.map(t => t.stem)"), list(fixture.STEMS), "音声側の順は変えない")
+        self.page.click(f"[data-stem={first}] .mute")
+        self.assertEqual(self.js("player.tracks.filter(t => t.mute).map(t => t.stem)"), [first], "動かしたパートに効く")
+        self.drag_lane(second, first, drop=False)
+        self.assertNotEqual(self.lanes()[0], second)
+        self.page.keyboard.press("Escape")
+        self.page.mouse.up()
+        self.assertEqual(self.lanes(), [second, third, first, *rest], "Esc で元に戻す")
+        self.page.focus(f"[data-stem={first}] .grip")
+        with self.page.expect_response("**/stem-order"):
+            self.page.keyboard.press("ArrowUp")
+        self.assertEqual(self.lanes(), [second, first, third, *rest], "キーボードで動かす")
+        self.assertEqual(self.js("document.activeElement.closest('.lane').dataset.stem"), first)
+        self.page.reload()
+        self.open_song()
+        self.assertEqual(self.lanes(), [second, first, third, *rest], "開き直しても残る")
+        self.open_song("song00000002")
+        self.assertEqual(self.lanes(), list(fixture.STEMS), "ほかの曲の並びは変えない")
+        self.open_song()
+        self.assertEqual(self.lanes(), [second, first, third, *rest], "戻ると、この曲の並びになる")
+
     # ---- 練習 ----
     def test_loop_and_sections(self):
         self.open_song()

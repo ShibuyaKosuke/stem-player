@@ -600,6 +600,18 @@ class Library:
             self._save(song)
         return True
 
+    def order_stems(self, song_id, order):
+        """画面に並べるパートの順を、曲ごとに保存する。stems（分割の結果の順）は変えない。"""
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song:
+                return False
+            if not isinstance(order, list) or not all(isinstance(s, str) for s in order) or sorted(order) != sorted(song["stems"]):
+                raise ValueError("パートの並びが正しくありません")
+            song["stem_order"] = order
+            self._save(song)
+        return True
+
     def rename(self, song_id, title, artist=""):
         """曲名とアーティスト名を変える。"""
         title, artist = str(title).strip(), str(artist or "").strip()
