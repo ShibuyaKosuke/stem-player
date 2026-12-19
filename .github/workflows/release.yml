@@ -1,40 +1,52 @@
 name: リリース
 
-# 「release/0.2.0」のようなブランチを切ると、Mac 用のアプリを作って確かめ、.dmg を GitHub の Releases に置く（タグ v0.2.0 も付く）。
-# main に入れただけでは、公開している .dmg は変わらない。公開済みの版は置き換えない（失敗したときは、ブランチに直しを入れればやり直す）。
+# 「release/0.2.0」のようなブランチを切ると、Mac 用の .dmg と Windows 用のインストーラを作って確かめ、
+# 両方できたら GitHub の Releases に置く（タグ v0.2.0 も付く）。
+# main に入れただけでは、公開しているものは変わらない。公開済みの版は置き換えない（失敗したときは、ブランチに直しを入れればやり直す）。
 # 紹介ページ（site/index.html）の「ダウンロード」は、最新のリリースの Stem-Player-mac-arm64.dmg を指している。
 on:
   push:
     branches: ["release/*"]
 
 permissions:
-  contents: write  # リリースを作るのに必要
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  mac:
-    name: Mac 用の .dmg を作って公開する
-    runs-on: macos-15
-    timeout-minutes: 150  # 公証（Apple の確認）に時間がかかることがある
-    environment: release  # 署名と公証の鍵は、release/* のブランチからだけ読める
+  version:
+    name: 版を確かめる
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
     env:
-      APP: dist/Stem Player.app
       BRANCH: ${{ github.ref_name }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
       - name: ブランチ名と pyproject.toml の版が同じで、まだ公開していないか
+        id: check
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
           [ "$BRANCH" = "release/$VERSION" ] || { echo "::error::ブランチ $BRANCH と pyproject.toml の版 $VERSION が違います"; exit 1; }
           if [ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]; then
             echo "::error::$VERSION は公開済みです。pyproject.toml の版を上げて、新しい release ブランチを切ってください"; exit 1
           fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  mac:
+    name: Mac 用の .dmg を作る
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 150  # 公証（Apple の確認）に時間がかかることがある
+    environment: release  # 署名と公証の鍵は、release/* のブランチからだけ読める
+    env:
+      APP: dist/Stem Player.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: 署名と公証の鍵を用意する
         env:
           P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
@@ -80,19 +92,69 @@ jobs:
           env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
             STEM_PLAYER_SETTINGS="$RUNNER_TEMP/settings.json" STEM_PLAYER_APP_DIR="$INSTALLED/Contents/Resources/app" \
             "$INSTALLED/Contents/Resources/python/bin/python3" tests/smoke_models.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-mac
+          path: dist/Stem-Player-mac-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: 鍵を片付ける
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
+
+  windows:
+    name: Windows 用のインストーラを作る
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Inno Setup を用意する
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version 6.7.1 -y --no-progress }
+      - name: インストーラを作る
+        run: packaging/windows/build_installer.ps1
+      - name: 入れて、動かして、消す
+        run: packaging/windows/test_installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/Stem-Player-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: リリースに置く
+    needs: [version, mac, windows]  # どちらかが失敗したら、公開しない
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # リリースを作るのに必要
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
       - name: リリースに置く
         run: |
           cat > notes.md <<'N'
           ## Mac（Apple シリコン、macOS 14 以降）
           下の `Stem-Player-mac-arm64.dmg` をダウンロードして開き、Stem Player を「アプリケーション」へドラッグします。Apple の公証を受けています。
 
-          Windows の方は、[Wiki のインストール](https://github.com/ShibuyaKosuke/stem-player/wiki/インストール)を見てください。
+          ## Windows（64ビットの Windows 10 / 11）
+          下の `Stem-Player-windows-x64-setup.exe` をダウンロードして開きます。「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します（まだ電子署名をしていないため）。
 
-          含まれるソフトウェアとライセンスは、.dmg の中の「ライセンス.txt」にあります。
+          含まれるソフトウェアとライセンスは、Mac は .dmg の中の「ライセンス.txt」、Windows は入れたフォルダの「THIRD_PARTY_NOTICES.txt」にあります。
           N
-          gh release create "v$VERSION" dist/Stem-Player-mac-arm64.dmg --target "$GITHUB_SHA" --title "Stem Player $VERSION" --notes-file notes.md
-      - name: 鍵を片付ける
-        if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
-          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
+          gh release create "v$VERSION" dist/Stem-Player-mac-arm64.dmg dist/Stem-Player-windows-x64-setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Stem Player $VERSION" --notes-file notes.md
