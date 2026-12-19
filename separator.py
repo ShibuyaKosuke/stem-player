@@ -174,11 +174,11 @@ EXPORT_FORMATS = {"wav": ("wav", None, None, None), "mp3": ("mp3", "libmp3lame",
 
 def encode(wav, target, fmt, title=None):
     """書き出した WAV（44.1kHz・ステレオ）を、指定の形式にして target に書く。PyAV（FFmpeg）を使う。"""
-    import av
     _, codec, container, bit_rate = EXPORT_FORMATS[fmt]
     if codec is None:
         shutil.copyfile(wav, target)
         return
+    import av
     with av.open(str(wav)) as source, av.open(str(target), "w", format=container) as out:
         if title:
             out.metadata["title"] = title

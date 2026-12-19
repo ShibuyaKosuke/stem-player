@@ -1,0 +1,305 @@
+"""画面のテスト。テスト用のライブラリ（tests/fixture.py）でサーバーを立て、ブラウザ（Playwright の Chromium）で操作する。
+
+Playwright がなければ飛ばす。手元で動かすとき:
+  uv run --no-project --python 3.11 --with playwright --with numpy --with soundfile --with av \\
+    sh -c "playwright install chromium && python -m unittest tests.test_ui"
+Chromium の代わりに手元の Chrome を使うときは、STEM_PLAYER_CHROME にその場所を入れる。
+STEM_PLAYER_JS_COVERAGE にファイルの場所を入れると、画面で実行された JavaScript の行を lcov の形で書く（CI のカバー率）。
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import separator  # noqa: E402
+
+_empty = Path(tempfile.mkdtemp())
+separator.LIBRARY = _empty
+os.environ.setdefault("STEM_PLAYER_SETTINGS", str(_empty / "settings.json"))
+import app  # noqa: E402
+import fixture  # noqa: E402
+import jscoverage  # noqa: E402
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+try:
+    import av  # noqa: F401
+except ImportError:
+    av = None
+
+SONG = "song00000001"
+
+
+@unittest.skipUnless(sync_playwright, "Playwright がないため")
+class UiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        app.library.shutdown()
+        cls.server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        cls.server.daemon_threads = True
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}/"
+        cls.coverage = jscoverage.Collector() if os.environ.get("STEM_PLAYER_JS_COVERAGE") else None
+        cls.playwright = sync_playwright().start()
+        options = {"args": ["--autoplay-policy=no-user-gesture-required"]}
+        if os.environ.get("STEM_PLAYER_CHROME"):
+            options["executable_path"] = os.environ["STEM_PLAYER_CHROME"]
+        try:
+            cls.browser = cls.playwright.chromium.launch(**options)
+        except Exception as e:  # ブラウザを入れていない
+            cls.playwright.stop()
+            raise unittest.SkipTest(f"ブラウザを起動できません: {e}")
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.coverage:
+            cls.coverage.write_lcov(os.environ["STEM_PLAYER_JS_COVERAGE"])
+        cls.browser.close()
+        cls.playwright.stop()
+        cls.server.shutdown()
+        cls.server.server_close()
+        shutil.rmtree(_empty, ignore_errors=True)
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.original = separator.LIBRARY
+        separator.LIBRARY = fixture.build(self.tmp / "library")
+        app.library = separator.Library()
+        self.page = self.browser.new_page(viewport={"width": 1280, "height": 820}, accept_downloads=True)
+        self.page.set_default_timeout(15000)
+        self.errors = []
+        self.page.on("pageerror", lambda e: self.errors.append(str(e)))
+        self.dialogs = []
+        self.page.on("dialog", lambda d: (self.dialogs.append(d.message), d.accept()))
+        if self.coverage:
+            self.cdp = self.page.context.new_cdp_session(self.page)
+            self.cdp.send("Profiler.enable")
+            self.cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
+        self.page.goto(self.url)
+
+    def tearDown(self):
+        if self.coverage:
+            self.coverage.add(self.cdp.send("Profiler.takePreciseCoverage"))
+        self.page.close()
+        separator.LIBRARY = self.original
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.assertEqual(self.errors, [], "画面でエラーが起きた")
+
+    # ---- 手伝い ----
+    def open_song(self, song_id=SONG):
+        self.page.click(f"[data-song={song_id}]")
+        self.page.wait_for_function(f"player.tracks.length && currentSong()?.id === '{song_id}' && bars.list.length")
+
+    def js(self, expression):
+        return self.page.evaluate(expression)
+
+    def text(self, selector):
+        return self.page.text_content(selector)
+
+    def song_file(self, name, song_id=SONG):
+        path = separator.LIBRARY / song_id / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def show_tab(self):
+        self.page.wait_for_selector("#tab-toggle:not([hidden])")
+        if self.js("document.getElementById('tab').hidden"):
+            self.page.click("#tab-toggle")
+        self.page.wait_for_selector("#tab-edit:not([hidden])")
+
+    def ask_name(self, name):
+        self.page.wait_for_selector("#name-dialog[open]")
+        self.page.fill("#name-first", name)
+        self.page.click("#name-form .primary")
+        self.page.wait_for_selector("#name-dialog[open]", state="detached")
+
+    # ---- 曲の一覧と再生 ----
+    def test_open_and_play(self):
+        self.assertEqual(self.page.locator("[data-song]").count(), 3)
+        self.open_song()
+        self.assertEqual(self.js("player.tracks.map(t => t.stem)"), list(fixture.STEMS))
+        self.assertAlmostEqual(self.js("player.duration"), fixture.SECONDS, delta=0.05)
+        self.page.click("#play")
+        self.page.wait_for_function("player.position > 0.3")
+        self.assertEqual(self.text("#play"), "一時停止")
+        self.page.click("#play")
+        self.page.wait_for_function("!player.playing")
+
+    def test_search_and_setlist(self):
+        self.page.fill("#search", "二曲")
+        self.page.wait_for_function("document.querySelectorAll('[data-song]').length === 1")
+        self.page.fill("#search", "")
+        self.page.select_option("#setlist", "live")
+        self.page.wait_for_function("document.querySelectorAll('[data-song]').length === 2")
+        self.assertEqual(self.js("[...document.querySelectorAll('[data-song]')].map(b => b.dataset.song)"),
+                         ["song00000003", SONG], "セットリストの並び")
+
+    def song_menu(self, song_id, item):
+        self.page.click(f"[data-tool=more][data-for={song_id}]")
+        self.page.click(f"#song-menu {item}")
+
+    def test_song_menu(self):
+        other = "song00000002"
+        self.open_song()
+        self.song_menu(other, "#rename")  # 開いていない曲の名前を変える
+        self.ask_name("新しい名前")
+        self.page.wait_for_function(f"songs.find(s => s.id === '{other}').title === '新しい名前'")
+        self.assertEqual(self.js("currentSong().id"), SONG, "開いている曲は変わらない")
+        self.assertEqual(self.text("#title"), self.js("currentSong().title"))
+        self.song_menu(other, "#song-setlists")
+        self.page.check("#setlists-checks input")
+        self.page.wait_for_function(f"library.setlists[0].songs.includes('{other}')")
+        self.page.click("#setlists-close")
+        self.page.click(f"[data-song={other}]", button="right")  # 右クリックでも開く
+        self.page.keyboard.press("Escape")
+        self.assertTrue(self.page.is_hidden("#song-menu"))
+        self.page.select_option("#setlist", "live")  # 並べ替えのボタンと並んでも押せる
+        self.song_menu(other, "#delete")
+        self.page.wait_for_function(f"!songs.some(s => s.id === '{other}')")
+        self.assertIn("新しい名前", self.dialogs[-1], "選んだ曲を確かめる")
+        self.assertEqual(self.js("currentSong().id"), SONG)
+
+    def test_chords_and_lyrics(self):
+        self.open_song()
+        self.js("player.seek(4.2)")
+        self.page.wait_for_function("document.getElementById('lyric-now').textContent === '二行目の歌詞'")
+        current = self.js("document.querySelector('#chord-lines [aria-current=true]')?.textContent")
+        self.assertEqual(current, "Am", "3小節目（4〜6秒）は Am")
+
+    def test_mute_and_solo(self):
+        self.open_song()
+        self.page.locator(".lane .mute").nth(0).click()
+        self.assertTrue(self.js("player.tracks[0].mute"))
+        self.page.locator(".lane .solo").nth(1).click()
+        self.assertEqual(self.js("audibleTracks().map(t => t.stem)"), ["bass"], "ソロのパートだけが鳴る")
+
+    # ---- 練習 ----
+    def test_loop_and_sections(self):
+        self.open_song()
+        self.js("setLoopBars(1, 2)")  # 2〜3小節目（番号は0から）
+        self.assertEqual(self.js("[player.loop.start, player.loop.end]"), [2, 6])
+        self.page.select_option("#section", "save")
+        self.ask_name("サビ")
+        self.page.wait_for_function("sections.list?.length === 1")
+        self.assertEqual(self.song_file("sections.json"), [{"name": "サビ", "start": 2.0, "end": 6.0}])
+        self.assertEqual(self.page.eval_on_selector("#section", "e => e.value"), "0", "今の区間の名前を表示する")
+        self.js("setLoopBars(0, 0)")
+        self.page.focus("#play")
+        self.page.keyboard.press("1")
+        self.assertEqual(self.js("[player.loop.start, player.loop.end, player.position]"), [2, 6, 2], "1 キーで呼び出す")
+        self.page.select_option("#section", "manage")
+        self.page.click("#sections-list button:has-text('削除')")
+        self.page.wait_for_function("sections.list?.length === 0")
+        self.assertEqual(self.song_file("sections.json"), [])
+
+    def test_click_and_count_in(self):
+        self.open_song()
+        self.js("window.sent = []; const send = player.send.bind(player); "
+                "player.send = (t, d = {}, x) => { if (t === 'metronome') sent.push(d.beats?.length ?? 0); return send(t, d, x); }")
+        self.page.focus("#play")
+        self.page.keyboard.press("k")
+        self.assertEqual(self.page.get_attribute("#metronome", "aria-pressed"), "true")
+        self.assertEqual(self.js("sent.at(-1)"), fixture.SECONDS * 2, "すべての拍を送る")
+        self.page.keyboard.press("k")
+        self.assertEqual(self.js("sent.at(-1)"), 0, "切ると止める")
+        self.page.keyboard.press("c")
+        self.assertEqual(self.page.get_attribute("#count-in", "aria-pressed"), "true")
+
+    # ---- タブ譜 ----
+    def test_tab_edit(self):
+        self.open_song()
+        self.show_tab()
+        self.page.click("#tab-edit")
+        self.assertEqual(self.js("document.activeElement.id"), "tab-staff")
+        self.assertIn("6弦 0フレット", self.text("#tab-selected"))
+        self.page.keyboard.press("ArrowRight")
+        self.assertIn("5弦 0フレット", self.text("#tab-selected"))
+        self.page.keyboard.press("ArrowDown")  # A2 は6弦の5フレット
+        self.assertIn("6弦 5フレット", self.text("#tab-selected"))
+        self.page.keyboard.press("7")
+        self.assertIn("6弦 7フレット", self.text("#tab-selected"))
+        self.page.keyboard.press("Meta+z")
+        self.assertIn("6弦 5フレット", self.text("#tab-selected"), "元に戻す")
+        self.page.keyboard.press("Delete")
+        count = self.js("tab.editing.draft.length")
+        self.page.click("#tab-save")
+        self.page.wait_for_function("!tab.editing && tab.data?.edited")
+        self.assertEqual(len(self.song_file("tab_edits.json")), count)
+        self.assertIn("手で直したタブ譜", self.text("#tab-note"))
+        self.page.click("#tab-edit")
+        self.page.click("#tab-revert")
+        self.page.wait_for_function("!tab.editing && tab.data && !tab.data.edited")
+        self.assertIsNone(self.song_file("tab_edits.json"))
+
+    def test_tab_edit_leave_asks(self):
+        self.open_song()
+        self.show_tab()
+        self.page.click("#tab-edit")
+        self.page.keyboard.press("Delete")
+        self.page.click("[data-song=song00000002]")  # 保存せずに別の曲へ（確認に「はい」と答える）
+        self.page.wait_for_function("currentSong().id === 'song00000002'")
+        self.assertIn("保存せずにやめますか", self.dialogs[-1])
+        self.assertIsNone(self.song_file("tab_edits.json"))
+
+    def test_tuning(self):
+        self.open_song()
+        self.show_tab()
+        self.page.wait_for_selector("#tab-tuning-row:not([hidden])")
+        self.page.select_option("#tab-tuning", "drop_d")
+        self.page.wait_for_function("tab.data?.tuning_name === 'drop_d'")
+        self.page.select_option("#tab-capo", "2")
+        self.page.wait_for_function("tab.data?.capo === 2")
+        self.assertIn("ドロップD・カポ2", self.text("#tab-note"))
+        self.assertEqual(self.song_file("tab.json")["capo"], 2)
+
+    # ---- 書き出し・ステージ ----
+    @unittest.skipUnless(av, "PyAV がないため")
+    def test_export(self):
+        self.open_song()
+        self.page.locator(".lane .mute").nth(3).click()  # ドラムをミュート
+        self.js("player.setRate(0.5); showTempo()")
+        self.page.click("#export")
+        self.assertIn("ドラムは入れません", self.text("#export-parts"))
+        self.assertTrue(self.page.is_checked("#export-tempo"))
+        self.page.check("[name=export-format][value=mp3]")
+        with self.page.expect_download(timeout=60000) as download:
+            self.page.click("#export-start")
+        self.assertEqual(download.value.suggested_filename, "一曲目（ドラム抜き・50%）.mp3")
+        path = self.tmp / "out.mp3"
+        download.value.save_as(path)
+        import av as pyav
+        with pyav.open(str(path)) as container:
+            self.assertAlmostEqual(container.duration / 1e6, fixture.SECONDS * 2, delta=0.2, msg="半分の速さで2倍の長さ")
+
+    def test_stage(self):
+        self.page.select_option("#setlist", "live")
+        self.open_song("song00000003")
+        self.page.click("#stage-open")
+        self.assertEqual(self.text("#stage-list"), "ライブ\u30001 / 2")
+        self.assertEqual(self.text("#stage-next"), "次: 一曲目")
+        self.js("player.seek(4.2)")
+        self.page.wait_for_function("document.getElementById('stage-lyric-now').textContent === '二行目の歌詞'")
+        self.assertIn("Am", self.text("#stage-bar"))
+        self.page.keyboard.press("PageDown")
+        self.page.wait_for_function(f"currentSong().id === '{SONG}' && player.tracks.length")
+        self.assertEqual(self.text("#stage-next"), "これが最後の曲です")
+        self.assertTrue(self.page.is_disabled("#stage-following"))
+        self.page.keyboard.press("Space")
+        self.page.wait_for_function("player.playing")
+        self.page.keyboard.press("Space")
+        self.page.wait_for_function("!player.playing")
+        self.page.keyboard.press("+")
+        self.assertEqual(self.js("stage.settings.scale"), 1.1)
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_selector("#stage", state="hidden")
+
+
+if __name__ == "__main__":
+    unittest.main()

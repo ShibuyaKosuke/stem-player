@@ -1,11 +1,9 @@
 // タブ譜を手で直すときの計算のテスト。実行: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { loadModule } from './load.mjs';
 
-const module = { exports: {} };
-new Function('module', readFileSync(new URL('../web/tabedit.js', import.meta.url), 'utf8'))(module);
-const { tabPitch, moveString, setFret, tabGrid, gridStep, gridNearest, shiftNote, resizeNote, newTabNote, sortTabNotes } = module.exports;
+const { tabPitch, moveString, setFret, tabGrid, gridStep, gridNearest, shiftNote, resizeNote, newTabNote, sortTabNotes } = loadModule('tabedit.js');
 
 const GUITAR = [40, 45, 50, 55, 59, 64]; // E2 A2 D3 G3 B3 E4
 const BASS = [28, 33, 38, 43];

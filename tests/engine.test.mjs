@@ -2,10 +2,9 @@
 // 正弦波を鳴らし、出力の周波数（キー）と再生位置（速度）を確かめる。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { load } from './load.mjs';
 
-const source = readFileSync(new URL('../web/engine.js', import.meta.url), 'utf8');
-const StemEngine = new Function(source + '; return StemEngine')();
+const StemEngine = load('engine.js', { footer: 'return StemEngine;' })();
 const RATE = 44100, LENGTH = RATE * 8, AMPLITUDE = 12000;
 
 function sine(freq) {

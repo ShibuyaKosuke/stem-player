@@ -2,6 +2,8 @@
 
 Demucsで楽曲を楽器ごとのステムに分割し、同期再生するアプリ（Mac・Windows）。処理はすべて手元のパソコン内で完結します。
 
+紹介ページ: https://shibuyakosuke.github.io/stem-player/
+
 ## 準備
 
 ### Mac
@@ -109,8 +111,10 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するア�
 
 ## テスト
 
-    node --test tests/*.test.mjs   # 再生エンジン（速度・キー・区間リピート・パン・カウントイン・クリック）、コードの表記
-    .venv/bin/python -m unittest discover tests   # コードの推定、タブ譜の採譜、歌詞の手直し、曲の整理、解析・書き起こし・採譜のジョブ
+    node --test tests/*.test.mjs   # 再生エンジン（速度・キー・区間リピート・パン・カウントイン・クリック）、書き出しの音作り、コードの表記
+    .venv/bin/python -m unittest discover tests   # API、曲の追加から分割まで、コードの推定、タブ譜の採譜、歌詞の手直し、曲の整理、各ジョブ
+
+画面の操作のテスト（Playwright）と、実機で手で確かめることは、Wiki の「開発者向け」にあります。
 
 ## ドキュメント
 
