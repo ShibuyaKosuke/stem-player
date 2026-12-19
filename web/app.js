@@ -1637,7 +1637,7 @@ function render() {
   player.unload();
   $('mixer').hidden = true;
   if (notice) say(notice);
-  else if (!song) say('曲を追加すると、楽器ごとに分割して再生できます。ウィンドウへのドロップでも追加できます。');
+  else if (!song) say('曲を追加すると、楽器ごとに分割して再生できます。フォルダごとまとめて追加したり、ウィンドウにドロップして追加したりもできます。');
   else if (song.status === 'done' && song.syncing) say('この曲は、ほかのパソコンからの同期が終わるのを待っています。同期が終わると開けます。');
   else if (song.status === 'done') load(song);
   else if (song.elsewhere && ['queued', 'processing'].includes(song.status)) {
@@ -1662,23 +1662,102 @@ async function remove(song) {
   loadSetlists(); // セットリストからも外れる
 }
 
-async function addFiles(files) {
-  if (!leaveTabEditor()) return; // 追加した曲を選ぶので、直している途中のタブ譜を確かめる
-  const model = $('model').value;
-  for (const file of files) {
-    // 著作権保護（DRM）付きの形式は、送る前に知らせる（中身で見分けるものは、受け取ったあとにサーバーが断る）
-    if (/\.(m4p|aax?)$/i.test(file.name)) {
-      alert(`「${file.name}」は著作権保護（DRM）付きのファイルなので、分割できません。CDから取り込んだ曲や、保護のない形式で購入した曲（iTunes Storeの.m4aなど）を使ってください。`);
-      continue;
-    }
-    notice = `「${file.name}」を追加しています…`; render();
+const PROTECTED = /\.(m4p|aax?)$/i; // 著作権保護（DRM）付きの形式
+
+/** files: 追加するもの [{ name, add(model) }]。add は曲を作って返す。 */
+async function addSongs(files) {
+  const model = $('model').value, failed = [];
+  let first = true;
+  for (const [i, file] of files.entries()) {
+    notice = `「${file.name}」を追加しています…${files.length > 1 ? `（${i + 1} / ${files.length}）` : ''}`; render();
     try {
-      const song = await api(`?model=${model}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
-      selected = song.id;
-    } catch (e) { alert(`「${file.name}」を追加できませんでした: ${e.message}`); }
+      const song = await file.add(model);
+      if (first) selected = song.id; // まとめて追加したときは、先に分割が始まる1曲目を選ぶ
+      first = false;
+    } catch (e) { failed.push(`「${file.name}」: ${e.message}`); }
     notice = '';
   }
-  refresh();
+  await refresh();
+  if (failed.length) alert(`追加できなかったファイルがあります。\n\n${listSome(failed)}`);
+}
+const listSome = lines => lines.slice(0, 10).join('\n') + (lines.length > 10 ? `\nほか${lines.length - 10}個` : '');
+const upload = file => ({ name: file.name, add: model => api(`?model=${model}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file }) });
+
+async function addFiles(files) {
+  if (!files.length || !leaveTabEditor()) return; // 追加した曲を選ぶので、直している途中のタブ譜を確かめる
+  // 著作権保護付きの形式は、送る前に知らせる（中身で見分けるものは、受け取ったあとにサーバーが断る）
+  const locked = files.filter(f => PROTECTED.test(f.name));
+  if (locked.length) {
+    alert(`次のファイルは著作権保護（DRM）付きなので、分割できません。CDから取り込んだ曲や、保護のない形式で購入した曲（iTunes Storeの.m4aなど）を使ってください。\n\n${listSome(locked.map(f => `「${f.name}」`))}`);
+  }
+  await addSongs(files.filter(f => !PROTECTED.test(f.name)).map(upload));
+}
+
+/** フォルダの中のファイル（相対パス）から、追加する曲を選ぶ。 */
+function folderSongs(paths) {
+  const dir = path => path.slice(0, path.lastIndexOf('/') + 1);
+  // このアプリのライブラリが中にあると、分割済みのステムまで追加してしまうので、曲のフォルダ（meta.json と source.* がある）を除く
+  const meta = new Set(paths.filter(p => /(^|\/)meta\.json$/.test(p)).map(dir));
+  const stored = new Set(paths.filter(p => /(^|\/)source\.[^/]*$/.test(p)).map(dir).filter(d => meta.has(d)));
+  const inLibrary = path => {
+    for (let i = path.lastIndexOf('/'); i >= 0; i = i ? path.lastIndexOf('/', i - 1) : -1) if (stored.has(path.slice(0, i + 1))) return true;
+    return stored.has('');
+  };
+  const usable = paths.filter(p => !/(^|\/)\./.test(p) && !inLibrary(p));
+  const order = new Intl.Collator('ja', { numeric: true }); // 「2」を「10」より先にする
+  return {
+    songs: usable.filter(p => /\.(mp3|wav|m4a|flac|aac|ogg|opus|aiff?|wma)$/i.test(p)).sort(order.compare),
+    locked: usable.filter(p => PROTECTED.test(p)).length,
+  };
+}
+
+/** フォルダの中の曲を、数を確かめてからまとめて追加する。files: [{ path, name, add(model) }] */
+async function addFolder(name, files) {
+  const { songs: paths, locked } = folderSongs(files.map(f => f.path));
+  const note = locked ? `\n\n著作権保護（DRM）付きの${locked}個は、分割できないので追加しません。` : '';
+  if (!paths.length) return alert(`「${name}」の中に、追加できる曲がありません。${note}`);
+  if (!confirm(`「${name}」の中の${paths.length}曲を追加しますか？${paths.length > 1 ? '1曲ずつ順番に分割します。' : ''}${note}`) || !leaveTabEditor()) return;
+  const byPath = new Map(files.map(f => [f.path, f]));
+  await addSongs(paths.map(p => byPath.get(p)));
+}
+
+async function chooseFolder() {
+  $('add-folder').disabled = true;
+  try {
+    const { can_choose: native, folder } = await api('/choose', { method: 'POST' }, '/api/folder');
+    if (!native) return $('folder').click(); // ブラウザで開いているとき
+    if (folder) {
+      await addFolder(folder.name, folder.files.map(path => ({
+        path, name: path.split('/').pop(),
+        add: model => api('/add', { method: 'POST', body: JSON.stringify({ path, model }) }, '/api/folder'),
+      })));
+    }
+  } catch (e) { alert(`フォルダを開けませんでした: ${e.message}`); } finally { $('add-folder').disabled = false; }
+}
+
+/** ドロップされたフォルダの中のファイルを、サブフォルダも含めて集める。 */
+async function readFolder(entry, prefix = '') {
+  const reader = entry.createReader(), files = [];
+  for (;;) { // 1回で全部は返らないので、空になるまで読む
+    const entries = await new Promise((resolve, reject) => { reader.readEntries(resolve, reject); });
+    if (!entries.length) return files;
+    for (const child of entries) {
+      if (child.name.startsWith('.')) continue;
+      const path = prefix + child.name;
+      if (child.isDirectory) files.push(...await readFolder(child, `${path}/`));
+      else files.push({ path, name: child.name, add: async model => upload(await new Promise((resolve, reject) => { child.file(resolve, reject); })).add(model) });
+    }
+  }
+}
+
+async function addDropped(transfer) {
+  // どちらもドロップの処理が終わると読めなくなるので、待つ前に取り出す
+  const entries = [...transfer.items].map(item => item.webkitGetAsEntry?.()).filter(Boolean);
+  const folders = entries.filter(e => e.isDirectory), names = new Set(folders.map(f => f.name));
+  await addFiles([...transfer.files].filter(f => !names.has(f.name)));
+  for (const folder of folders) {
+    try { await addFolder(folder.name, await readFolder(folder)); } catch (e) { alert(`「${folder.name}」を開けませんでした: ${e.message}`); }
+  }
 }
 
 /* ---------- ステージ ----------
@@ -2328,6 +2407,11 @@ $('sort').onchange = () => { library.sort = $('sort').value; renderSongs(); };
 if (WINDOWS) $('reveal').textContent = 'エクスプローラーで表示';
 $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
+$('add-folder').onclick = chooseFolder;
+$('folder').onchange = e => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (files.length) addFolder(files[0].webkitRelativePath.split('/')[0], files.map(f => ({ ...upload(f), path: f.webkitRelativePath.split('/').slice(1).join('/') })));
+};
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
   if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
@@ -2355,7 +2439,7 @@ addEventListener('keyup', e => {
 
 addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });
-addEventListener('drop', e => { e.preventDefault(); $('drop').hidden = true; addFiles([...e.dataTransfer.files]); });
+addEventListener('drop', e => { e.preventDefault(); $('drop').hidden = true; addDropped(e.dataTransfer); });
 let resizing;
 // 操作欄の折り返しでも波形の高さが変わるので、ウィンドウではなく波形の領域を監視する
 new ResizeObserver(() => {

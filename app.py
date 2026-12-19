@@ -29,6 +29,7 @@ PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/render.js": ("render.js", "text/javascript"),
          "/style.css": ("style.css", "text/css")}
 library = Library()
+chosen_folder = None  # 曲をまとめて追加するために、画面で選んだフォルダ。この中のファイルだけを、場所の指定で追加できる
 window = None  # ネイティブのウィンドウ（--serve のときはなし）。フォルダを選ぶ画面に使う
 
 
@@ -121,6 +122,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.reply({"error": str(e)}, 400)
             return self.reply(song, 201)
+        if url.path == "/api/folder/choose":
+            return self.choose_song_folder()
+        if url.path == "/api/folder/add":
+            try:
+                body = self.read_json()
+                return self.reply(add_from_folder(body["path"], body["model"]), 201)
+            except (AttributeError, KeyError, TypeError, ValueError, OSError) as e:
+                return self.reply({"error": str(e)}, 400)
         if parts[:2] == ["api", "setlists"]:
             return self.setlist_action(parts[2:])
         if url.path == "/api/settings/library":
@@ -272,6 +281,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": str(e)}, 400)
         return self.reply({"error": "見つかりません"}, 404)
 
+    def choose_song_folder(self):
+        """曲をまとめて追加するフォルダを選ぶ画面を出し、中のファイルの一覧を返す。"""
+        global chosen_folder
+        if window is None:  # ブラウザで開いているときは、ブラウザの画面で選ぶ
+            return self.reply({"can_choose": False, "folder": None})
+        path = choose_folder()
+        if not path:
+            return self.reply({"can_choose": True, "folder": None})
+        chosen_folder = Path(path).resolve()
+        return self.reply({"can_choose": True, "folder": {"name": chosen_folder.name or str(chosen_folder),
+                                                          "files": list_files(chosen_folder)}})
+
     def read_json(self):
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 < length <= 2 << 20:
@@ -331,6 +352,26 @@ def choose_folder():
     kind = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
     result = window.create_file_dialog(kind)
     return str(result[0]) if result else None
+
+
+def list_files(folder):
+    """フォルダの中のファイルを、サブフォルダも含めて相対パスで返す。どれが曲かは画面側（folderSongs）で決める。"""
+    files = []
+    for root, folders, names in os.walk(folder):
+        folders[:] = [f for f in folders if not f.startswith(".")]
+        files += [(Path(root) / name).relative_to(folder).as_posix() for name in names if not name.startswith(".")]
+    return files
+
+
+def add_from_folder(path, model):
+    """選んだフォルダの中のファイルを曲として追加する。path はフォルダからの相対パス。"""
+    if chosen_folder is None:
+        raise ValueError("フォルダを選び直してください")
+    file = (chosen_folder / path).resolve()
+    if not file.is_relative_to(chosen_folder) or not file.is_file():
+        raise ValueError("ファイルが見つかりません")
+    with file.open("rb") as f:
+        return library.create(file.name, model, f, file.stat().st_size)
 
 
 def set_dock_icon():

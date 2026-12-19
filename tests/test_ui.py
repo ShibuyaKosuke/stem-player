@@ -14,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -131,6 +132,42 @@ class UiTest(unittest.TestCase):
         self.assertEqual(self.text("#play"), "一時停止")
         self.page.click("#play")
         self.page.wait_for_function("!player.playing")
+
+    def test_add_folder(self):
+        folder = self.tmp / "アルバム"
+        for name in ("10 終わり.wav", "2 始まり.wav", "disc2/1 続き.wav", "表紙.jpg", "買った曲.m4p", "lib/abc/meta.json",
+                     "lib/abc/source.mp3", "lib/abc/stems/bass.flac"):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(b"RIFF....")
+        titles = ["2 始まり", "10 終わり", "1 続き"]
+        added = lambda: [s["title"] for s in sorted(app.library.list(), key=lambda s: s["created"])][3:]
+        with mock.patch.object(separator.Library, "_enqueue"), mock.patch.object(app, "chosen_folder", None):
+            # アプリのウィンドウ
+            with mock.patch.object(app, "window", object()), mock.patch.object(app, "choose_folder", return_value=str(folder)):
+                self.page.click("#add-folder")
+                self.page.wait_for_function("songs.length === 6 && !notice")
+            self.assertIn("「アルバム」の中の3曲を追加しますか", self.dialogs[-1])
+            self.assertIn("著作権保護（DRM）付きの1個", self.dialogs[-1])
+            self.assertEqual(added(), titles, "名前の順（数字は数の大きさ）に追加し、ライブラリの中のステムは除く")
+            self.assertEqual(self.js("songs.find(s => s.id === selected).title"), titles[0])
+            # ブラウザで開いているとき
+            with self.page.expect_file_chooser() as chooser:
+                self.page.click("#add-folder")
+            chooser.value.set_files(folder)
+            self.page.wait_for_function("songs.length === 9 && !notice")
+            self.assertEqual(added()[3:], titles)
+            # ドロップ
+            self.js("""() => {
+              const file = name => ({ name, isDirectory: false, file: ok => ok(new File(['RIFF'], name)) });
+              const dir = (name, ...batches) => ({ name, isDirectory: true, createReader: () => ({ readEntries: ok => ok(batches.shift() ?? []) }) });
+              const root = dir('ライブ', [file('a.mp3'), file('.b.mp3')], [dir('2日目', [file('c.mp3')])]);
+              addDropped({ items: [{ webkitGetAsEntry: () => root }], files: [new File([], 'ライブ')] });
+            }""")
+            self.page.wait_for_function("songs.length === 11 && !notice")
+            self.assertEqual(sorted(added()[6:]), ["a", "c"])
+            # 曲のないフォルダ
+            self.js("addFolder('空', [{ path: '表紙.jpg' }])")
+            self.assertIn("追加できる曲がありません", self.dialogs[-1])
 
     def test_search_and_setlist(self):
         self.page.fill("#search", "二曲")

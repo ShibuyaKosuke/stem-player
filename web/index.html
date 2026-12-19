@@ -15,8 +15,12 @@
       <option value="htdemucs">4パート（標準）</option>
       <option value="htdemucs_ft">4パート（高音質・約4倍の時間）</option>
     </select>
-    <button id="add" class="primary">曲を追加…</button>
+    <div class="add-buttons">
+      <button id="add" class="primary">曲を追加…</button>
+      <button id="add-folder" title="フォルダの中の曲をまとめて追加する（サブフォルダの中も含む）">フォルダ…</button>
+    </div>
     <input id="file" type="file" multiple hidden accept="audio/*,.mp3,.wav,.m4a,.flac,.aac,.ogg,.aif,.aiff">
+    <input id="folder" type="file" webkitdirectory hidden>
   </div>
   <div class="library-tools">
     <div class="setlist-row">
@@ -315,7 +319,7 @@
     </div>
   </div>
 </dialog>
-<div id="drop" hidden>ここにドロップして追加</div>
+<div id="drop" hidden>曲やフォルダをここにドロップして追加</div>
 <script src="chords.js"></script>
 <script src="tabedit.js"></script>
 <script src="app.js"></script>
