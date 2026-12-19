@@ -64,9 +64,7 @@ echo "== 起動用のプログラム"
 clang -O2 -Wall -mmacosx-version-min=14.0 -o "$APP/Contents/MacOS/Stem Player" packaging/launcher.c
 sed "s/@VERSION@/$VERSION/g" packaging/Info.plist > "$APP/Contents/Info.plist"
 
-echo "== 署名（ad-hoc。配布用の署名は #22 の後の段階で行う）"
-codesign --force --deep --sign - "$APP"
-codesign --verify --deep --strict "$APP"
+packaging/sign_app.sh "$APP"
 
 du -sh "$APP"
 echo "作成しました: $APP"
