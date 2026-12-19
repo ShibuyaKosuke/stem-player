@@ -1,6 +1,6 @@
 [project]
 name = "stem-player"
-version = "0.2.1"
+version = "0.2.2"
 description = "Demucsで楽曲をステムに分割し、同期再生するアプリ（Mac・Windows）"
 license = "MIT"
 license-files = ["LICENSE"]
