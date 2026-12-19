@@ -5,7 +5,7 @@ name: リリース
 # 紹介ページ（site/index.html）の「ダウンロード」は、最新のリリースの Stem-Player-mac-arm64.dmg を指している。
 on:
   push:
-    branches: ["release/**"]
+    branches: ["release/*"]
 
 permissions:
   contents: write  # リリースを作るのに必要
@@ -18,7 +18,8 @@ jobs:
   mac:
     name: Mac 用の .dmg を作って公開する
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 150  # 公証（Apple の確認）に時間がかかることがある
+    environment: release  # 署名と公証の鍵は、release/* のブランチからだけ読める
     env:
       APP: dist/Stem Player.app
       BRANCH: ${{ github.ref_name }}
@@ -34,10 +35,39 @@ jobs:
             echo "::error::$VERSION は公開済みです。pyproject.toml の版を上げて、新しい release ブランチを切ってください"; exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-      - name: アプリを作る
-        run: packaging/build_app.sh dist
-      - name: .dmg にまとめる
-        run: packaging/make_dmg.sh dist
+      - name: 署名と公証の鍵を用意する
+        env:
+          P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          umask 077
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"; PASSWORD=$(openssl rand -hex 24)
+          printf '%s' "$P12" | base64 -d > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+          printf '%s' "$P8" > "$RUNNER_TEMP/notary.p8"
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | head -1)
+          [ -n "$IDENTITY" ] || { echo "::error::Developer ID の証明書が見つかりません（期限切れなど）"; exit 1; }
+          {
+            echo "SIGN_IDENTITY=$IDENTITY"
+            echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8"
+            echo "NOTARY_KEY_ID=${{ vars.NOTARY_KEY_ID }}"
+            echo "NOTARY_ISSUER=${{ vars.NOTARY_ISSUER }}"
+          } >> "$GITHUB_ENV"
+      - name: アプリを作って署名し、公証を受ける
+        run: |
+          packaging/build_app.sh dist
+          packaging/notarize.sh "$APP"
+      - name: .dmg にまとめて、公証を受ける
+        run: |
+          packaging/make_dmg.sh dist
+          packaging/notarize.sh dist/Stem-Player-mac-arm64.dmg
       - name: .dmg から取り出したアプリで、モデルを通しで動かす（Homebrew・uv・ffmpeg なし）
         run: |
           MOUNT="$RUNNER_TEMP/dmg"; mkdir -p "$MOUNT"
@@ -46,6 +76,7 @@ jobs:
           hdiutil detach "$MOUNT"
           INSTALLED="$RUNNER_TEMP/Stem Player.app"
           codesign --verify --deep --strict "$INSTALLED"
+          spctl --assess --type execute -vv "$INSTALLED"  # ダウンロードした人の Mac で、止められずに開けるか
           env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
             STEM_PLAYER_SETTINGS="$RUNNER_TEMP/settings.json" STEM_PLAYER_APP_DIR="$INSTALLED/Contents/Resources/app" \
             "$INSTALLED/Contents/Resources/python/bin/python3" tests/smoke_models.py
@@ -53,11 +84,15 @@ jobs:
         run: |
           cat > notes.md <<'N'
           ## Mac（Apple シリコン、macOS 14 以降）
-          1. 下の `Stem-Player-mac-arm64.dmg` をダウンロードして開き、Stem Player を「アプリケーション」へドラッグします
-          2. 初めて開くと「開いていません」と止められます（Apple の公証を受けていないため）。「システム設定」→「プライバシーとセキュリティ」を開き、下の方の「このまま開く」を押します
+          下の `Stem-Player-mac-arm64.dmg` をダウンロードして開き、Stem Player を「アプリケーション」へドラッグします。Apple の公証を受けています。
 
           Windows の方は、[Wiki のインストール](https://github.com/ShibuyaKosuke/stem-player/wiki/インストール)を見てください。
 
           含まれるソフトウェアとライセンスは、.dmg の中の「ライセンス.txt」にあります。
           N
           gh release create "v$VERSION" dist/Stem-Player-mac-arm64.dmg --target "$GITHUB_SHA" --title "Stem Player $VERSION" --notes-file notes.md
+      - name: 鍵を片付ける
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"

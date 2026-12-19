@@ -22,5 +22,6 @@ rm -f "$DMG"
 # APFS にすると、同じ中身で倍の大きさになった
 hdiutil create -volname "Stem Player" -srcfolder "$WORK" -fs HFS+ -format ULMO -ov "$DMG"
 hdiutil verify -quiet "$DMG"
+if [ -n "${SIGN_IDENTITY:-}" ]; then codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"; fi
 du -sh "$DMG"
 echo "作成しました: $DMG"

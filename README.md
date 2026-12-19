@@ -8,7 +8,7 @@ Demucsで楽曲を楽器ごとのステムに分割し、同期再生するア�
 
 ### Mac
 
-Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリース](https://github.com/ShibuyaKosuke/stem-player/releases/latest)の `.dmg` をダウンロードして開き、「アプリケーション」へドラッグします。初めて開くときは止められるので、「システム設定」→「プライバシーとセキュリティ」の「このまま開く」を押します。
+Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリース](https://github.com/ShibuyaKosuke/stem-player/releases/latest)の `.dmg` をダウンロードして開き、「アプリケーション」へドラッグします。
 
 ソースコードから作る場合は、`brew install uv` のあとに次を実行します。
 
