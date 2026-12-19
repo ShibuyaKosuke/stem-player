@@ -8,6 +8,7 @@ STEM_PLAYER_JS_COVERAGE にファイルの場所を入れると、画面で実�
 """
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -132,6 +133,45 @@ class UiTest(unittest.TestCase):
         self.assertEqual(self.text("#play"), "一時停止")
         self.page.click("#play")
         self.page.wait_for_function("!player.playing")
+
+    def test_menu_bar(self):
+        # macmenu.py（AppKit が要る）の項目と、画面の操作の番号がそろっているか
+        source = (Path(app.__file__).parent / "macmenu.py").read_text(encoding="utf-8")
+        names = set(re.findall(r'\("[^"]+", "([a-z][a-z-]*)"', source))
+        self.assertEqual(names, set(self.js("Object.keys(MENU)")) - {"section"})
+        can = lambda name: self.js(f"menuState().items['{name}'].can")
+        self.assertTrue(can("add"))
+        self.assertFalse(can("play"), "曲を開いていない")
+        self.open_song()
+        for name, state in (("loop", "player.loop.on"), ("metronome", "player.metronome"), ("count-in", "player.countIn")):
+            self.js(f"runMenu('{name}')")
+            self.assertTrue(self.js(state), name)
+            self.assertTrue(self.js(f"menuState().items['{name}'].on"), name)
+        self.js("runMenu('faster'); runMenu('key-up')")
+        self.assertEqual(self.js("[player.rate, player.key]"), [1.05, 1])
+        self.js("runMenu('speed-reset'); runMenu('key-reset')")
+        self.assertEqual(self.js("[player.rate, player.key]"), [1, 0])
+        self.js("runMenu('section-save')")
+        self.assertFalse(can("play"), "名前の入力中は、後ろの操作をさせない")
+        self.js("runMenu('loop')")
+        self.assertTrue(self.js("player.loop.on"))
+        self.ask_name("サビ")
+        self.page.wait_for_function("menuState().sections.length === 1 && menuState().sections[0].on")
+        self.js("player.setLoop(null); runMenu('section:0')")
+        self.assertTrue(self.js("player.loop.on"))
+        self.js("runMenu('lyrics-toggle')")
+        self.assertFalse(self.js("menuState().items['lyrics-toggle'].on"))
+        self.js("runMenu('stage')")
+        self.assertEqual((can("play"), can("export"), can("stage")), (True, False, True), "ステージでは、再生の操作だけ")
+        self.js("runMenu('stage')")
+        self.assertFalse(self.js("stage.open"))
+        with mock.patch.object(app, "menu") as menu:
+            self.js("connectMenu()")
+            for _ in range(50):
+                if menu.update.called:
+                    break
+                self.page.wait_for_timeout(50)
+            self.assertIn("items", menu.update.call_args[0][0])
 
     def test_add_folder(self):
         folder = self.tmp / "アルバム"

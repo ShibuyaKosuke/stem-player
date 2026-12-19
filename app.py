@@ -30,6 +30,7 @@ PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/style.css": ("style.css", "text/css")}
 library = Library()
 chosen_folder = None  # 曲をまとめて追加するために、画面で選んだフォルダ。この中のファイルだけを、場所の指定で追加できる
+menu = None  # Mac のメニューバー（macmenu モジュール。ほかの OS と --serve のときはなし）
 window = None  # ネイティブのウィンドウ（--serve のときはなし）。フォルダを選ぶ画面に使う
 
 
@@ -122,6 +123,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self.reply({"error": str(e)}, 400)
             return self.reply(song, 201)
+        if url.path == "/api/menu":
+            try:
+                if menu:
+                    menu.update(self.read_json())
+                    return self.reply({"ok": True})
+            except (KeyError, TypeError, ValueError) as e:
+                return self.reply({"error": str(e)}, 400)
         if url.path == "/api/folder/choose":
             return self.choose_song_folder()
         if url.path == "/api/folder/add":
@@ -374,6 +382,19 @@ def add_from_folder(path, model):
         return library.create(file.name, model, f, file.stat().st_size)
 
 
+def version():
+    """アプリの版。配布用のアプリでは Info.plist、ソースコードから動かすときは pyproject.toml にある。"""
+    here = Path(__file__).resolve().parent
+    for file, pattern in ((here.parent.parent / "Info.plist", r"<key>CFBundleShortVersionString</key>\s*<string>(.*?)</string>"),
+                          (here / "pyproject.toml", r'(?m)^version = "(.*)"')):
+        try:
+            if found := re.search(pattern, file.read_text(encoding="utf-8")):
+                return found[1]
+        except OSError:
+            pass
+    return ""
+
+
 def set_dock_icon():
     """実行中のプロセスはPythonなので、Dockのアイコンは自分で設定する。"""
     from AppKit import NSApplication, NSImage
@@ -402,7 +423,7 @@ def set_windows_icon():
 
 
 def main():
-    global window
+    global menu, window
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     url = f"http://127.0.0.1:{server.server_port}/"
@@ -411,6 +432,9 @@ def main():
             print(url, flush=True)
             server.serve_forever()
         else:
+            if sys.platform == "darwin":
+                import macmenu as menu
+                menu.prepare()
             import webview
             Thread(target=server.serve_forever, daemon=True).start()
             if sys.platform == "win32":
@@ -423,6 +447,8 @@ def main():
                                            background_color="#16191d")
             if sys.platform == "darwin":
                 set_dock_icon()
+                window.events.shown += lambda: menu.install(window, version(), library.shutdown)
+                window.events.loaded += lambda: window.evaluate_js("connectMenu()")  # 読み込み直したときも、つなぎ直す
             elif sys.platform == "win32":
                 window.events.shown += set_windows_icon
             webview.start()

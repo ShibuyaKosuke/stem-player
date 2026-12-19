@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
 uv sync
+mkdir -p .venv/bin/ja.lproj  # macOS が出す言葉（「取り消す」など）を日本語にする
 APP="$ROOT/Stem Player.app/Contents"
 mkdir -p "$APP/MacOS" "$APP/Resources"
 cp icon/icon.icns "$APP/Resources/icon.icns"
