@@ -1,10 +1,11 @@
 name: リリース
 
-# 「v0.1.0」のようなタグを付けると、Mac 用のアプリを作って確かめ、.dmg を GitHub の Releases に置く。
+# 「release/0.2.0」のようなブランチを切ると、Mac 用のアプリを作って確かめ、.dmg を GitHub の Releases に置く（タグ v0.2.0 も付く）。
+# main に入れただけでは、公開している .dmg は変わらない。公開済みの版は置き換えない（失敗したときは、ブランチに直しを入れればやり直す）。
 # 紹介ページ（site/index.html）の「ダウンロード」は、最新のリリースの Stem-Player-mac-arm64.dmg を指している。
 on:
   push:
-    tags: ["v*"]
+    branches: ["release/**"]
 
 permissions:
   contents: write  # リリースを作るのに必要
@@ -20,14 +21,19 @@ jobs:
     timeout-minutes: 60
     env:
       APP: dist/Stem Player.app
-      TAG: ${{ github.ref_name }}
+      BRANCH: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - name: タグと pyproject.toml の版が同じか
+      - name: ブランチ名と pyproject.toml の版が同じで、まだ公開していないか
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
-          [ "$TAG" = "v$VERSION" ] || { echo "::error::タグ $TAG と pyproject.toml の版 $VERSION が違います"; exit 1; }
+          [ "$BRANCH" = "release/$VERSION" ] || { echo "::error::ブランチ $BRANCH と pyproject.toml の版 $VERSION が違います"; exit 1; }
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]; then
+            echo "::error::$VERSION は公開済みです。pyproject.toml の版を上げて、新しい release ブランチを切ってください"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: アプリを作る
         run: packaging/build_app.sh dist
       - name: .dmg にまとめる
@@ -44,8 +50,6 @@ jobs:
             STEM_PLAYER_SETTINGS="$RUNNER_TEMP/settings.json" STEM_PLAYER_APP_DIR="$INSTALLED/Contents/Resources/app" \
             "$INSTALLED/Contents/Resources/python/bin/python3" tests/smoke_models.py
       - name: リリースに置く
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'N'
           ## Mac（Apple シリコン、macOS 14 以降）
@@ -56,4 +60,4 @@ jobs:
 
           含まれるソフトウェアとライセンスは、.dmg の中の「ライセンス.txt」にあります。
           N
-          gh release create "$TAG" dist/Stem-Player-mac-arm64.dmg --verify-tag --title "Stem Player ${TAG#v}" --notes-file notes.md
+          gh release create "v$VERSION" dist/Stem-Player-mac-arm64.dmg --target "$GITHUB_SHA" --title "Stem Player $VERSION" --notes-file notes.md
