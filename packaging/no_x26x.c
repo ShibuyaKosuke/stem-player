@@ -1,6 +1,7 @@
 /* PyAV の wheel に入っている動画用の x264・x265（GPL）の代わりに入れる、何もしないライブラリ。
    このアプリは音声しか扱わないので使わないが、libavcodec が起動時に名前を探すため、名前だけ用意する。
-   動画を書き出そうとすると、エンコーダーを開けずに失敗する。packaging/build_app.sh が作る。 */
+   動画を書き出そうとすると、エンコーダーを開けずに失敗する。packaging/build_app.sh と
+   packaging/windows/build_installer.ps1 が作る。 */
 #include <stddef.h>
 
 #define NOTHING(name) void *name(void) { return NULL; }
