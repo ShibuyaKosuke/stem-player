@@ -296,10 +296,12 @@ class ApiTest(unittest.TestCase):
         status, body, response = self.post("/api/export?format=wav&name=a%2Fb%3Ac", wav)
         self.assertEqual((status, body), (200, wav))
         self.assertIn("filename*=UTF-8''a_b_c.wav", response.getheader("Content-Disposition"), "ファイル名に使えない文字を除く")
-        self.assertEqual(self.post("/api/export?format=ogg&name=x", wav)[0], 400)
-        self.assertEqual(self.post("/api/export?format=wav", wav)[0], 400, "名前がない")
+        # 断るときは本文を読まずに閉じるので、大きな本文だと送っている途中で切れることがある。小さな本文で確かめる
+        small = b"x" * 100
+        self.assertEqual(self.post("/api/export?format=ogg&name=x", small)[0], 400)
+        self.assertEqual(self.post("/api/export?format=wav", small)[0], 400, "名前がない")
         self.assertEqual(self.post("/api/export?format=wav&name=x", b"")[0], 400, "空")
-        self.assertEqual(self.post("/api/export?format=wav&name=x", wav, headers={"X-Stem-Player": ""})[0], 403)
+        self.assertEqual(self.post("/api/export?format=wav&name=x", small, headers={"X-Stem-Player": ""})[0], 403)
 
     @unittest.skipUnless(av, "PyAV がないため")
     def test_export_mp3(self):
