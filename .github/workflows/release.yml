@@ -157,4 +157,4 @@ jobs:
 
           含まれるソフトウェアとライセンスは、Mac は .dmg の中の「ライセンス.txt」、Windows は入れたフォルダの「THIRD_PARTY_NOTICES.txt」にあります。
           N
-          gh release create "v$VERSION" dist/Stem-Player-mac-arm64.dmg dist/Stem-Player-windows-x64-setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Stem Player $VERSION" --notes-file notes.md
+          gh release create "v$VERSION" dist/Stem-Player-mac-arm64.dmg dist/Stem-Player-windows-x64-setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Stem Player $VERSION" --notes-file notes.md --generate-notes

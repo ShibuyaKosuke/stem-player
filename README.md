@@ -16,7 +16,9 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 
 ### Windows
 
-必要なもの: 64ビットの Windows 10 / 11。PowerShell で次を実行して uv を入れる
+64ビットの Windows 10 / 11 で使えます。[最新のリリース](https://github.com/ShibuyaKosuke/stem-player/releases/latest)の `Stem-Player-windows-x64-setup.exe` をダウンロードして開きます。電子署名をしていないので、警告が出たら「詳細情報」→「実行」を押します。
+
+ソースコードから作る場合は、PowerShell で次を実行して uv を入れます。
 
     winget install --id=astral-sh.uv -e
 

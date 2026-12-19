@@ -34,6 +34,7 @@
     <p class="lead">曲をボーカル・ドラム・ベース・ギターに分けて、自分のパートだけ消したり、ゆっくりにしたり。コードと歌詞、タブ譜も自動で付きます。Mac と Windows で動く、無料のアプリです。</p>
     <p class="actions">
       <a class="button primary" href="https://github.com/ShibuyaKosuke/stem-player/releases/latest/download/Stem-Player-mac-arm64.dmg">Mac 版をダウンロード</a>
+      <a class="button primary" href="https://github.com/ShibuyaKosuke/stem-player/releases/latest/download/Stem-Player-windows-x64-setup.exe">Windows 版をダウンロード</a>
       <a class="button" href="#install">インストールの手順</a>
       <a class="button" href="https://github.com/ShibuyaKosuke/stem-player">GitHub で見る</a>
     </p>
@@ -127,7 +128,7 @@
 
   <section class="install" id="install" aria-labelledby="install-title">
     <h2 id="install-title">インストール</h2>
-    <p>Mac 版はダウンロードして入れるだけです。Windows 版は、最初の1回だけ、少しコマンドを使います。</p>
+    <p>ダウンロードして入れるだけです。必要なものは、すべて入っています。</p>
     <div class="platforms">
       <div class="platform">
         <h3>Mac</h3>
@@ -146,16 +147,14 @@
       <div class="platform">
         <h3>Windows</h3>
         <p class="requires">64ビットの Windows 10 / 11</p>
+        <p><a class="button primary" href="https://github.com/ShibuyaKosuke/stem-player/releases/latest/download/Stem-Player-windows-x64-setup.exe">Windows 版をダウンロード</a></p>
+        <p class="requires">インストーラ（.exe）、約 170MB</p>
         <ol>
           <li>
-            <p>PowerShell で uv を入れます。</p>
-            <pre><code>winget install --id=astral-sh.uv -e</code></pre>
+            <p>ダウンロードしたファイルを開きます。「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します（まだ電子署名をしていないため）。</p>
           </li>
           <li>
-            <p><a href="https://github.com/ShibuyaKosuke/stem-player/archive/refs/heads/main.zip">Stem Player をダウンロード</a>して、好きな場所に展開します。</p>
-          </li>
-          <li>
-            <p>展開したフォルダの <code>make_app.cmd</code> をダブルクリックします。デスクトップとスタートメニューに「Stem Player」ができます。</p>
+            <p>画面の案内に沿って進めます。終わると、スタートメニューに「Stem Player」ができます。</p>
           </li>
         </ol>
       </div>
