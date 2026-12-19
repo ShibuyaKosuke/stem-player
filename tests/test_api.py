@@ -271,6 +271,30 @@ class ApiTest(unittest.TestCase):
         self.assertIn("著作権", body["error"])
         self.assertEqual(self.post("/api/songs?model=htdemucs", b"....")[0], 400, "名前がない")
 
+    def test_add_folder(self):
+        self.assertEqual(self.post("/api/folder/choose")[1], {"can_choose": False, "folder": None}, "ブラウザで選ぶ")
+        folder = self.tmp / "曲集"
+        for name in ("1.wav", "disc2/2.wav", ".hidden/3.wav", "disc2/.4.wav"):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(b"RIFF....")
+        (self.tmp / "外.wav").write_bytes(b"RIFF....")
+        with mock.patch.object(app, "chosen_folder", None), mock.patch.object(app, "window", object()):
+            add = {"path": "disc2/2.wav", "model": "htdemucs"}
+            self.assertEqual(self.post("/api/folder/add", add)[0], 400, "まだ選んでいない")
+            with mock.patch.object(app, "choose_folder", return_value=None):
+                self.assertEqual(self.post("/api/folder/choose")[1], {"can_choose": True, "folder": None}, "キャンセル")
+            with mock.patch.object(app, "choose_folder", return_value=str(folder)):
+                chosen = self.post("/api/folder/choose")[1]["folder"]
+            self.assertEqual((chosen["name"], sorted(chosen["files"])), ("曲集", ["1.wav", "disc2/2.wav"]))
+            with mock.patch.object(app.library, "_enqueue"):  # 分割は始めない
+                status, song, _ = self.post("/api/folder/add", add)
+            self.assertEqual((status, song["title"]), (201, "2"))
+            self.assertEqual((separator.LIBRARY / song["id"] / "source.wav").read_bytes(), b"RIFF....")
+            self.assertTrue((folder / "disc2/2.wav").exists(), "元のファイルは残す")
+            for bad in ("../外.wav", str(self.tmp / "外.wav"), "ない.wav", "disc2", 1):
+                self.assertEqual(self.post("/api/folder/add", {**add, "path": bad})[0], 400, bad)
+            self.assertEqual(self.post("/api/folder/add", {"path": "1.wav"})[0], 400, "分け方がない")
+
     def test_change_library(self):
         target = self.tmp / "other"
         with mock.patch.object(separator, "save_settings"):  # 本物の設定ファイルに書かない
