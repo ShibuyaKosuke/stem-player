@@ -273,13 +273,19 @@ class ApiTest(unittest.TestCase):
 
     def test_menu(self):
         state = {"items": {"play": {"can": True, "on": False, "title": "再生"}}, "sections": []}
-        self.assertEqual(self.post("/api/menu", state)[0], 404, "メニューバーがない（Windows・--serve）")
+        self.assertEqual(self.post("/api/menu", state)[0], 404, "メニューバーがない（--serve）")
         menu = mock.Mock()
         with mock.patch.object(app, "menu", menu):
             self.assertEqual(self.post("/api/menu", state)[0], 200)
             menu.update.assert_called_once_with(state)
             menu.update.side_effect = KeyError("sections")
             self.assertEqual(self.post("/api/menu", {"items": {}})[0], 400)
+            self.assertEqual(self.post("/api/window", {"action": "fullscreen"})[0], 200)
+            menu.window_action.assert_called_once_with("fullscreen")
+            menu.window_action.side_effect = ValueError("ない操作")
+            self.assertEqual(self.post("/api/window", {"action": "fly"})[0], 400)
+            self.assertEqual(self.post("/api/window", {})[0], 400, "操作の名前がない")
+        self.assertEqual(self.post("/api/window", {"action": "fullscreen"})[0], 404, "メニューバーがない")
         self.assertRegex(app.version(), r"^\d+\.\d+\.\d+$")
 
     def test_add_folder(self):

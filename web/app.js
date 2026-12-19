@@ -2450,8 +2450,8 @@ new ResizeObserver(() => {
   resizing = setTimeout(drawAll, 100);
 }).observe($('lanes'));
 
-/* ---------- メニューバー（Mac） ----------
-   項目は macmenu.py にある。ここでは、今できるか（can）・入っているか（on）・名前（title）を答え、選ばれた操作を行う。
+/* ---------- メニューバー（Mac と Windows） ----------
+   項目は macmenu.py と winmenu.py にある。ここでは、今できるか（can）・入っているか（on）・名前（title）を答え、選ばれた操作を行う。
    なるべく画面のボタンに任せ、ボタンが押せないときはメニューも選べないようにする。 */
 const canPress = id => !$(id).disabled && $(id).getClientRects().length > 0;
 const press = (id, more = {}) => ({ can: () => canPress(id), run: () => $(id).click(), ...more });
@@ -2502,7 +2502,7 @@ function menuState() {
   return { items, sections: (player.tracks.length ? sections.list ?? [] : []).map(s => ({ name: s.name, on: sameRange(s, player.loop) })) };
 }
 
-/** メニューで選ばれた操作を行う（macmenu.py から呼ぶ）。 */
+/** メニューで選ばれた操作を行う（macmenu.py・winmenu.py から呼ぶ）。 */
 function runMenu(name) {
   closeSongMenu();
   const [kind, index] = name.split(':');
@@ -2511,9 +2511,24 @@ function runMenu(name) {
   else MENU[kind].run();
 }
 
+/** 押したキーの名前（「Ctrl+Shift+[」など）。Shift で変わる文字は、元のキーの名前にする。 */
+function keyName(e) {
+  const key = { '{': '[', '}': ']', '<': ',' }[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  return [e.ctrlKey && 'Ctrl', e.shiftKey && 'Shift', e.altKey && 'Alt', key].filter(Boolean).join('+');
+}
+
 let sentMenu = null;
-/** 状態が変わるたびに、メニューへ知らせる（アプリのウィンドウから、読み込み後に呼ばれる）。 */
-function connectMenu() {
+/** 状態が変わるたびに、メニューへ知らせる（アプリのウィンドウから、読み込み後に呼ばれる）。
+    keys は、画面で受け取るショートカット（Windows。{ "Ctrl+O": "add" }）。Mac はメニューバーが受け取る。 */
+function connectMenu(keys = {}) {
+  if (Object.keys(keys).length) addEventListener('keydown', e => {
+    const name = keys[keyName(e)];
+    if (!name) return;
+    e.preventDefault(); // ブラウザの操作（Ctrl+F の検索、Ctrl+N の新しいウインドウなど）をさせない
+    e.stopPropagation();
+    if (name.startsWith('window:')) api('/window', { method: 'POST', body: JSON.stringify({ action: name.slice(7) }) }, '/api').catch(() => {});
+    else runMenu(name);
+  }, true);
   setInterval(() => {
     const state = JSON.stringify(menuState());
     if (state === sentMenu) return;
