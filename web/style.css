@@ -22,8 +22,10 @@ aside { background:var(--panel); border-right:1px solid var(--line); display:fle
 .setlist-row button { width:30px; padding-inline:0; flex:none; }
 #search { font:inherit; padding:5px 8px; min-width:0; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; }
 #songs li { position:relative; }
-#songs .row-tools { position:absolute; right:6px; top:50%; translate:0 -50%; display:flex; gap:2px; opacity:0; }
-#songs li:hover .row-tools, #songs li:focus-within .row-tools { opacity:1; }
+#songs .row-tools { position:absolute; right:6px; top:50%; translate:0 -50%; display:flex; gap:2px; }
+#songs .row-tools button:not([data-tool=more]) { opacity:0; }
+#songs li:is(:hover, :focus-within) .row-tools button:not([data-tool=more]) { opacity:1; }
+#songs li:is(:hover, :focus-within) .row-tools button:disabled { opacity:.45; }
 #songs .row-tools button { width:24px; height:24px; padding:0; font-size:12px; background:var(--panel); border:1px solid var(--line); }
 #songs .empty { color:var(--dim); padding:10px; font-size:13px; }
 #songs { list-style:none; margin:0; padding:8px; overflow-y:auto; flex:1; }
@@ -100,7 +102,6 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 .chord-bar button:hover { background:#272c32; }
 .chord-bar button[aria-current=true] { background:var(--accent); color:#221a08; }
 .chord-bar button.edited { text-decoration:underline dotted; text-underline-offset:3px; }
-#chord-edit { flex:none; }
 .library-place { display:flex; align-items:center; gap:8px; padding:8px 12px; border-top:1px solid var(--line); font-size:12px; color:var(--dim); }
 .library-place span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #settings-dialog { width:min(560px, 92vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
@@ -223,10 +224,8 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #tab:has(#tab-staff[hidden]) #tab-side { flex-direction:row; align-items:center; max-width:none; font-size:inherit; }
 #tab { flex-wrap:wrap; }
 #tab.is-editing #tab-staff { cursor:default; outline:1px solid var(--line); border-radius:4px; }
-#tab.is-editing #tab-side { display:none; }
-#tab-tuning-row { display:flex; gap:4px; }
+#tab-tuning-row { display:flex; }
 #tab-tuning-row[hidden] { display:none; }
-#tab-tuning-row select { font-size:12px; padding:3px 6px; }
 #tab-editor { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; }
 #tab-editor button { padding:3px 10px; }
 #tab-editor .spacer { flex:1; }
@@ -255,3 +254,97 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #lyrics-list button[aria-current=true] { background:#333a42; color:var(--accent); }
 #lyrics-list small { color:var(--dim); font-variant-numeric:tabular-nums; padding-top:1px; }
 #drop { position:fixed; inset:12px; border:2px dashed var(--accent); border-radius:12px; background:#16191de8; display:grid; place-items:center; font-size:20px; z-index:9; pointer-events:none; }
+
+/* 曲の操作: 用途ごとにまとめ、区切り線で分ける。文言はJSで変わるので、アイコンは::beforeで付ける */
+.tools { display:flex; flex:none; align-items:center; }
+.tools > div { display:flex; gap:2px; }
+.tools > div + div { margin-left:8px; padding-left:8px; border-left:1px solid var(--line); }
+.tools button, #chord-edit, #lyrics-all, #tab-edit, #tab-redo { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:28px; white-space:nowrap; }
+.tools button { padding:0 8px; background:none; border-color:transparent; color:#c3cad1; }
+.tools button:hover { background:#2a3037; color:var(--text); }
+.tools button::before, #song-menu button::before, #chord-edit::before, #lyrics-all::before, #tab-edit::before, #tab-redo::before {
+  content:""; width:15px; height:15px; flex:none; background:currentColor; opacity:.85; -webkit-mask:var(--icon) center / contain no-repeat; mask:var(--icon) center / contain no-repeat; }
+#rename, #chord-edit, #tab-edit { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 13l.6-2.8L10.8 3a1.4 1.4 0 0 1 2 0l.2.2a1.4 1.4 0 0 1 0 2L5.8 12.4zM9.6 4.2l2.2 2.2'/%3E%3C/svg%3E"); }
+#song-setlists { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4h7M2.5 8h7M2.5 12h4M12 6.5v6M9 9.5h6'/%3E%3C/svg%3E"); }
+#transcribe, #lyrics-toggle, #lyrics-all { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4h10M3 8h10M3 12h6'/%3E%3C/svg%3E"); }
+#tab-toggle { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 4h13M1.5 8h13M1.5 12h13M5.5 2.5v11M10.5 2.5v11'/%3E%3C/svg%3E"); }
+#stage-open { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10M10 13.5h3.5V10'/%3E%3C/svg%3E"); }
+#export { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 10V2.5M5 5.2l3-2.7 3 2.7M3 9.5v4h10v-4'/%3E%3C/svg%3E"); }
+#reveal { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12.5v-9h4l1.5 2H14v7z'/%3E%3C/svg%3E"); }
+#delete { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5h10M6.2 4.5v-2h3.6v2M4.3 4.5l.6 9h6.2l.6-9M6.8 7v4M9.2 7v4'/%3E%3C/svg%3E"); }
+#tab-redo { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 8a5 5 0 1 1-1.5-3.6L13 6M13 2.8V6H9.8'/%3E%3C/svg%3E"); }
+/* 曲の一覧の ⋯ と、そのメニュー */
+#songs button[data-song] { padding-right:36px; }
+#songs .row-tools button[data-tool=more] { text-align:center; background:none; border-color:transparent; color:var(--dim); font-size:15px; line-height:1; }
+#songs .row-tools button[data-tool=more]:is(:hover, [aria-expanded=true]) { background:#454d57; color:var(--text); }
+#song-menu { position:fixed; z-index:20; min-width:170px; padding:4px; display:grid; background:#262b31; border:1px solid #3d444c; border-radius:8px; box-shadow:0 8px 24px #0008; }
+#song-menu button { display:flex; align-items:center; gap:8px; height:30px; padding:0 10px; background:none; border:0; text-align:left; white-space:nowrap; }
+#song-menu button:not(:disabled):is(:hover, :focus) { background:#3a424b; outline:none; }
+#song-menu #delete { position:relative; margin-top:9px; color:#e58a7e; }
+#song-menu #delete::after { content:""; position:absolute; inset:-5px 4px auto; border-top:1px solid #3d444c; }
+#song-menu #delete:is(:hover, :focus) { background:#e0604f33; color:#ff9a8c; }
+/* 幅が足りないときはアイコンだけにする（文字は読み上げ用に残る） */
+@media (max-width:1120px) { .tools button { font-size:0; gap:0; } }
+
+/* 右端の操作: 小節・コード・歌詞・タブ譜で、幅と高さと右端をそろえる */
+#mixer { --side:290px; --side-button:calc((var(--side) - 6px) / 2); }
+@media (max-width:1050px) { #mixer { --side:232px; } }
+#set-first, #reset-bars, #chord-edit, #lyrics-all, #tab-edit, #tab-redo { height:28px; padding:0 10px; font-size:12px; color:#c3cad1; background:#22272d; }
+#set-first:hover, #reset-bars:hover, #chord-edit:hover, #lyrics-all:hover, #tab-edit:hover, #tab-redo:hover { background:#353c45; color:var(--text); }
+#chord-edit, #lyrics-all { width:var(--side-button); flex:none; }
+.fix { font-size:12px; }
+#scale, #tab-tuning, #tab-capo { -webkit-appearance:none; appearance:none; height:28px; padding:0 24px 0 10px; font-size:12px; color:#c3cad1; text-overflow:ellipsis;
+  background:#22272d url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239aa3ad' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3'/%3E%3C/svg%3E") right 6px center / 14px no-repeat; }
+#scale:hover, #tab-tuning:hover, #tab-capo:hover { background-color:#353c45; }
+#tab:not(:has(#tab-staff[hidden])) #tab-side { display:grid; grid-template-columns:1fr 1fr; width:var(--side); max-width:none; }
+#tab:not(:has(#tab-staff[hidden])) #tab-side > :is(#tab-note, #tab-tuning-row) { grid-column:1 / -1; }
+#tab-note { text-align:right; }
+#tab-tuning-row { gap:6px; }
+#tab-tuning { flex:1; min-width:0; }
+#tab-capo { flex:none; width:88px; }
+#tab.is-editing #tab-side { display:none !important; }
+
+/* 再生の操作欄 */
+#mixer > footer { gap:8px 0; padding:10px 20px; color:var(--dim); font-size:12px; }
+#mixer > footer button { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:28px; padding:0 8px; background:none; border-color:transparent; color:#c3cad1; white-space:nowrap; }
+#mixer > footer button:not(:disabled):hover { background:#2a3037; color:var(--text); }
+#mixer > footer :is(#rewind, #play, #count-in, #metronome, #loop, .master)::before {
+  content:""; width:16px; height:16px; flex:none; background:currentColor; -webkit-mask:var(--icon) center / contain no-repeat; mask:var(--icon) center / contain no-repeat; }
+#mixer > footer #rewind { width:32px; height:32px; padding:0; border-radius:50%; }
+#mixer > footer #play { width:40px; height:40px; margin:0 10px 0 4px; padding:0; font-size:0; gap:0; border-radius:50%; background:var(--accent); color:#221a08; }
+#mixer > footer #play:hover { background:#ffca63; color:#221a08; }
+#play::before { width:18px !important; height:18px !important; }
+#time { font-size:12px; white-space:nowrap; }
+#time-now { display:inline-block; min-width:2.2em; font-size:17px; font-weight:600; color:var(--text); }
+#mixer > footer .group { gap:4px; margin:0 0 0 10px; padding-left:10px; border-left:1px solid var(--line); min-height:28px; }
+#mixer > footer button[aria-pressed=true], #mixer > footer button[aria-pressed=true]:hover { background:#4f8fd638; border-color:#4f8fd699; color:#a9d0fa; }
+#loop-range { margin-inline:4px; }
+#loop-range input { width:36px; height:26px; padding:0; font-size:12px; text-align:center; -webkit-appearance:textfield; appearance:textfield; }
+#loop-range input::-webkit-inner-spin-button { -webkit-appearance:none; display:none; }
+#section { -webkit-appearance:none; appearance:none; width:100px; height:28px; padding:0 22px 0 10px; font-size:12px; color:#c3cad1; text-overflow:ellipsis;
+  background:#22272d url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239aa3ad' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3'/%3E%3C/svg%3E") right 5px center / 14px no-repeat; }
+#section:hover { background-color:#353c45; }
+#mixer > footer #speed-value { width:46px; padding:0; color:var(--text); }
+#mixer > footer :is(#speed, #master) { width:60px; }
+#mixer > footer #click-volume { width:52px; }
+#speed { margin-left:6px; }
+.stepper { display:flex; margin-left:4px; background:#22272d; border:1px solid var(--line); border-radius:6px; }
+#mixer > footer .stepper button { height:26px; padding:0; border:0; border-radius:5px; }
+#mixer > footer .stepper :is(#key-down, #key-up) { width:26px; font-size:14px; }
+#mixer > footer .stepper #key-value { width:30px; color:var(--text); }
+#mixer > footer .master { gap:8px; padding-left:10px; }
+#mixer > footer input[type=range] { -webkit-appearance:none; appearance:none; height:20px; margin-block:0; background:none; }
+#mixer > footer input[type=range]::-webkit-slider-runnable-track { height:4px; border-radius:2px; background:linear-gradient(to right, var(--accent) calc(var(--fill, 0) * 100%), #3b424a 0); }
+/* 速度は量ではなく位置なので塗らず、真ん中（100%）に目印を付ける */
+#mixer > footer #speed::-webkit-slider-runnable-track { background:linear-gradient(to right, #3b424a calc(50% - 1px), #9aa3ad 0 calc(50% + 1px), #3b424a 0); }
+#mixer > footer input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:12px; height:12px; margin-top:-4px; border-radius:50%; background:#e8eaec; box-shadow:0 1px 3px #0008; }
+#mixer > footer input[type=range]:hover::-webkit-slider-thumb { background:#fff; }
+#mixer > footer input[type=range]:disabled { opacity:.45; }
+#rewind { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23000'%3E%3Cpath d='M3 3h1.6v10H3zM13 3.4v9.2a.4.4 0 0 1-.6.3L5.6 8.3a.4.4 0 0 1 0-.6l6.8-4.6a.4.4 0 0 1 .6.3z'/%3E%3C/svg%3E"); }
+#play { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23000'%3E%3Cpath d='M4.5 2.6v10.8a.5.5 0 0 0 .8.4l8.2-5.4a.5.5 0 0 0 0-.8L5.3 2.2a.5.5 0 0 0-.8.4z'/%3E%3C/svg%3E"); }
+#play.playing { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23000'%3E%3Cpath d='M4 2.5h2.8v11H4zM9.2 2.5H12v11H9.2z'/%3E%3C/svg%3E"); }
+#count-in { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6v4M6 6v4M9.5 6v4M13 3v10'/%3E%3C/svg%3E"); }
+#metronome { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2.5h4l2.5 11h-9zM4.3 10h7.4M8 10l4.5-6'/%3E%3C/svg%3E"); }
+#loop { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 1.8 13.2 4 11 6.2M13 4H5a2.5 2.5 0 0 0-2.5 2.5V8M5 14.2 2.8 12 5 9.8M3 12h8a2.5 2.5 0 0 0 2.5-2.5V8'/%3E%3C/svg%3E"); }
+.master { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6v4H5l3.5 3V3L5 6zM11 6a3 3 0 0 1 0 4M12.8 4a5.6 5.6 0 0 1 0 8'/%3E%3C/svg%3E"); }
+@media (max-width:1480px) { #mixer > footer :is(#count-in, #metronome, #loop) { width:32px; padding:0; font-size:0; gap:0; } }

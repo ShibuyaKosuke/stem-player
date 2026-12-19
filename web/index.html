@@ -34,6 +34,12 @@
     </select>
   </div>
   <ul id="songs" aria-label="曲"></ul>
+  <div id="song-menu" role="menu" hidden>
+    <button id="rename" role="menuitem" tabindex="-1">名前を変更</button>
+    <button id="song-setlists" role="menuitem" tabindex="-1">セットリスト</button>
+    <button id="reveal" role="menuitem" tabindex="-1">Finderで表示</button>
+    <button id="delete" role="menuitem" tabindex="-1">削除</button>
+  </div>
   <div class="library-place">
     <span id="library-name" title=""></span>
     <button id="settings" title="ライブラリの場所（同期フォルダで他のパソコンと共有するなど）">設定</button>
@@ -44,15 +50,17 @@
   <section id="mixer" hidden>
     <header>
       <h1 id="title"></h1>
-      <button id="rename" title="曲名とアーティスト名を変えます">名前を変更</button>
-      <button id="song-setlists" title="この曲を入れるセットリストを選びます">セットリスト</button>
-      <button id="transcribe" hidden title="ボーカルのステムから、Whisperで歌詞を書き起こします（Mac内で処理）">歌詞を書き起こす</button>
-      <button id="lyrics-toggle" hidden title="歌詞の欄の表示 / 非表示を切り替えます">歌詞を隠す</button>
-      <button id="tab-toggle" hidden title="ギター・ベースのタブ譜の欄の表示 / 非表示を切り替えます">タブ譜を表示</button>
-      <button id="stage-open" title="ライブ・リハーサル用の全画面表示。大きな文字のコードと歌詞、フットスイッチで曲を送れます">ステージ</button>
-      <button id="export" title="聞いているとおりのミックス（ミュート・音量・パン・速度・キー）を、WAV・MP3・M4A で書き出します">書き出す</button>
-      <button id="reveal">Finderで表示</button>
-      <button id="delete">削除</button>
+      <div class="tools">
+        <div role="group" aria-label="歌詞とタブ譜">
+          <button id="transcribe" hidden title="ボーカルのステムから、Whisperで歌詞を書き起こします（Mac内で処理）">歌詞を書き起こす</button>
+          <button id="lyrics-toggle" hidden title="歌詞の欄の表示 / 非表示を切り替えます">歌詞を隠す</button>
+          <button id="tab-toggle" hidden title="ギター・ベースのタブ譜の欄の表示 / 非表示を切り替えます">タブ譜を表示</button>
+        </div>
+        <div role="group" aria-label="ステージと書き出し">
+          <button id="stage-open" title="ライブ・リハーサル用の全画面表示。大きな文字のコードと歌詞、フットスイッチで曲を送れます">ステージ</button>
+          <button id="export" title="聞いているとおりのミックス（ミュート・音量・パン・速度・キー）を、WAV・MP3・M4A で書き出します">書き出す</button>
+        </div>
+      </div>
     </header>
     <div id="bars">
       <span id="bars-note"></span>
@@ -117,11 +125,11 @@
     </div>
     <div id="lanes"><div id="playhead"></div><div id="region" hidden></div></div>
     <footer>
-      <button id="rewind" aria-label="先頭に戻る" title="先頭に戻る（Home）">⏮&#xFE0E;</button>
+      <button id="rewind" aria-label="先頭に戻る" title="先頭に戻る（Home）"></button>
       <button id="play" class="primary" title="再生 / 一時停止（スペース）">再生</button>
-      <span id="time">0:00 / 0:00</span>
-      <button id="count-in" aria-pressed="false" title="カウントイン（C）。曲の入りで、テンポに合わせて4つ数えます">カウント</button>
+      <span id="time"><b id="time-now">0:00</b> / <span id="time-total">0:00</span></span>
       <span class="group">
+        <button id="count-in" aria-pressed="false" title="カウントイン（C）。曲の入りで、テンポに合わせて4つ数えます">カウント</button>
         <button id="metronome" aria-pressed="false" title="クリック（K）。拍に合わせてクリックを鳴らします。小節の1拍目は高い音です">クリック</button>
         <input id="click-volume" type="range" min="0" max="2" step="0.05" value="1" aria-label="クリックの音量" title="クリックの音量（カウントインも）">
       </span>
@@ -137,11 +145,13 @@
       </span>
       <span class="group">
         <span>キー</span>
+        <span class="stepper">
         <button id="key-down" aria-label="キーを半音下げる" title="半音下げる">♭</button>
         <button id="key-value" title="クリックで元のキーに戻す">0</button>
         <button id="key-up" aria-label="キーを半音上げる" title="半音上げる">♯</button>
+        </span>
       </span>
-      <label class="master">音量 <input id="master" type="range" aria-label="全体の音量" min="0" max="1" step="0.01" value="1"></label>
+      <label class="master" title="全体の音量"><input id="master" type="range" aria-label="全体の音量" min="0" max="1" step="0.01" value="1"></label>
     </footer>
   </section>
 </main>

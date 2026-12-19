@@ -1441,13 +1441,12 @@ function askNames(title, fields, save) {
   $('name-first').select();
 }
 
-function renameSong() {
-  const song = currentSong();
+function renameSong(song) {
   askNames('名前を変更', [{ label: '曲名', value: song.title }, { label: 'アーティスト', value: song.artist, placeholder: 'なくてもかまいません' }],
     async ([title, artist]) => {
       await api(`/${song.id}/rename`, { method: 'POST', body: JSON.stringify({ title, artist }) });
       await refresh();
-      $('title').textContent = currentSong()?.title ?? title;
+      if (song.id === selected) $('title').textContent = currentSong()?.title ?? title;
     });
 }
 
@@ -1474,8 +1473,7 @@ async function deleteSetlist() {
 }
 
 /** 曲を入れるセットリストを選ぶ画面。チェックを変えるとすぐ保存する。 */
-function openSongSetlists() {
-  const song = currentSong();
+function openSongSetlists(song) {
   setText('setlists-error', '');
   $('setlists-new-name').value = '';
   const render = () => {
@@ -1517,6 +1515,39 @@ function openSongSetlists() {
   $('setlists-dialog').showModal();
 }
 
+/* 曲のメニュー。一覧は更新のたびに作り直すので、メニューは一覧の外に1つだけ置く */
+const songMenu = { song: null };
+const moreButton = id => $('songs').querySelector(`[data-tool="more"][data-for="${id}"]`);
+
+function openSongMenu(song, x, y) {
+  closeSongMenu();
+  songMenu.song = song;
+  const menu = $('song-menu');
+  menu.setAttribute('aria-label', `「${song.title}」のメニュー`);
+  $('rename').disabled = song.status !== 'done' || !!song.syncing; // 分割中や同期の途中は、曲の情報がほかから書き換わる
+  menu.hidden = false;
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+  moreButton(song.id)?.setAttribute('aria-expanded', 'true');
+  menu.querySelector('button:not(:disabled)').focus();
+}
+
+function closeSongMenu(refocus = false) {
+  const { song } = songMenu;
+  if (!song) return;
+  songMenu.song = null;
+  $('song-menu').hidden = true;
+  moreButton(song.id)?.setAttribute('aria-expanded', 'false');
+  if (refocus) moreButton(song.id)?.focus();
+}
+
+/** メニューを閉じてから、選んだ操作をその曲（開いている曲とは限らない）に行う。 */
+const fromSongMenu = run => () => {
+  const id = songMenu.song?.id, song = songs.find(s => s.id === id);
+  closeSongMenu(true);
+  if (song) run(song);
+};
+
 function renderSongs() {
   const state = JSON.stringify([songs, selected, library]);
   if (state === listed) return; // 毎秒作り直すとクリックが消える（setText参照）
@@ -1526,7 +1557,7 @@ function renderSongs() {
   if (!list.length && songs.length) {
     const li = document.createElement('li');
     li.className = 'empty';
-    li.textContent = library.search ? '見つかりません。' : 'このセットリストにはまだ曲がありません。曲を開いて「セットリスト」から入れられます。';
+    li.textContent = library.search ? '見つかりません。' : 'このセットリストにはまだ曲がありません。「すべての曲」で、曲の ⋯ の「セットリスト」から入れられます。';
     $('songs').replaceChildren(li);
     return;
   }
@@ -1552,9 +1583,10 @@ function renderSongs() {
     }
     button.onclick = () => { if (song.id !== selected && !leaveTabEditor()) return; selected = song.id; notice = ''; render(); };
     li.append(button);
+    li.oncontextmenu = e => { e.preventDefault(); openSongMenu(song, e.clientX, e.clientY); };
+    const tools = document.createElement('span');
+    tools.className = 'row-tools';
     if (setlist) { // セットリストの中での並べ替えと、外す操作
-      const tools = document.createElement('span');
-      tools.className = 'row-tools';
       for (const [tool, text, label, step, disabled] of [
         ['up', '↑', '上へ', -1, index === 0], ['down', '↓', '下へ', 1, index === list.length - 1],
         ['remove', '×', 'セットリストから外す', null, false]]) {
@@ -1568,8 +1600,22 @@ function renderSongs() {
         b.onclick = () => moveInSetlist(song, step);
         tools.append(b);
       }
-      li.append(tools);
     }
+    const more = document.createElement('button');
+    more.textContent = '⋯';
+    more.title = 'この曲のメニュー（右クリックでも開けます）';
+    more.setAttribute('aria-label', `「${song.title}」のメニュー`);
+    more.setAttribute('aria-haspopup', 'menu');
+    more.setAttribute('aria-expanded', songMenu.song?.id === song.id);
+    more.dataset.tool = 'more';
+    more.dataset.for = song.id;
+    more.onclick = () => {
+      if (songMenu.song?.id === song.id) return closeSongMenu();
+      const box = more.getBoundingClientRect();
+      openSongMenu(song, box.left, box.bottom + 4);
+    };
+    tools.append(more);
+    li.append(tools);
     return li;
   }));
   if (focused) document.querySelector(`[data-song="${focused}"]`)?.focus();
@@ -1923,8 +1969,6 @@ async function load(song) {
   }
   $('message').replaceChildren();
   $('title').textContent = song.title;
-  $('reveal').onclick = () => act(song.id, 'reveal');
-  $('delete').onclick = () => remove(song);
   const length = Math.max(...stems.map(s => s.l.length));
   player.duration = length / ctx.sampleRate;
   player.tracks = song.stems.map((stem, i) => makeTrack(stem, { l: findPeaks(stems[i].l), r: findPeaks(stems[i].r) }));
@@ -2035,13 +2079,15 @@ function frame() {
     const wave = player.tracks[0].lane.querySelector('.wave');
     const ratio = player.duration ? player.position / player.duration : 0;
     $('playhead').style.transform = `translateX(${ratio * wave.clientWidth}px)`;
-    setText('time', `${clock(player.position)} / ${clock(player.duration)}`);
+    setText('time-now', clock(player.position));
+    setText('time-total', clock(player.duration));
     if (bars.list.length) {
       const now = player.position, bar = barAt(now);
       setText('bar', bar ? String(bar.number) : '–');
       setText('beat', player.count ? `カウント ${player.count}` : bar ? `${bar.beats.findLastIndex(t => t <= now + 0.005) + 1}拍目` : '');
     }
-    setText('play', player.playing ? '一時停止' : '再生');
+    setText('play', player.playing ? '一時停止' : '再生'); // 画面にはアイコンで出し、文字は読み上げに使う
+    $('play').classList.toggle('playing', player.playing);
     showChords();
     showLyrics();
     drawTab();
@@ -2055,6 +2101,12 @@ $('play').onclick = () => player.toggle();
 $('rewind').onclick = () => player.seek(0);
 $('master').oninput = e => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.01);
 $('count-in').onclick = toggleCountIn;
+// 音量のつまみの左側を塗る（標準の見た目を使わないので、割合をCSSへ渡す）
+for (const id of ['master', 'click-volume']) {
+  const input = $(id), fill = () => input.style.setProperty('--fill', (input.value - input.min) / (input.max - input.min));
+  input.addEventListener('input', fill);
+  fill();
+}
 $('export').onclick = openExport;
 $('stage-open').onclick = openStage;
 $('stage-close').onclick = closeStage;
@@ -2158,8 +2210,22 @@ $('settings').onclick = openSettings;
 $('settings-cancel').onclick = () => $('settings-dialog').close();
 $('settings-apply').onclick = () => changeLibrary($('settings-path').value);
 $('settings-default').onclick = () => changeLibrary(settingsInfo.default);
-$('rename').onclick = renameSong;
-$('song-setlists').onclick = openSongSetlists;
+$('rename').onclick = fromSongMenu(renameSong);
+$('song-setlists').onclick = fromSongMenu(openSongSetlists);
+$('reveal').onclick = fromSongMenu(song => act(song.id, 'reveal'));
+$('delete').onclick = fromSongMenu(remove);
+$('song-menu').onkeydown = e => {
+  const items = [...$('song-menu').querySelectorAll('button:not(:disabled)')], i = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') items[(i + 1) % items.length].focus();
+  else if (e.key === 'ArrowUp') items.at(i <= 0 ? -1 : i - 1).focus();
+  else if (e.key === 'Escape' || e.key === 'Tab') closeSongMenu(true);
+  else return;
+  e.preventDefault();
+};
+addEventListener('pointerdown', e => { if (!e.target.closest('#song-menu, [data-tool="more"]')) closeSongMenu(); });
+addEventListener('blur', () => closeSongMenu());
+addEventListener('resize', () => closeSongMenu());
+$('songs').onscroll = () => closeSongMenu();
 $('name-cancel').onclick = () => $('name-dialog').close();
 $('setlists-close').onclick = () => $('setlists-dialog').close();
 $('setlist').onchange = () => { library.setlist = $('setlist').value; showSetlists(); };
