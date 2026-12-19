@@ -37,6 +37,23 @@ uv export --frozen --no-dev --no-hashes --no-emit-project -o "$OUT/requirements.
 # python-build-standalone は「外部で管理されている」印があるので、--break-system-packages で入れる
 uv pip install --python "$PYTHON" --break-system-packages --no-deps --compile-bytecode -r "$OUT/requirements.txt"
 
+echo "== 使わない x264・x265（GPL）を、何もしないライブラリに置き換える"
+DYLIBS=$(echo "$RESOURCES"/python/lib/python*/site-packages/av/.dylibs)
+for codec in 264 265; do
+    lib=$(ls "$DYLIBS"/libx$codec.*.dylib)
+    version=$(otool -l "$lib" | awk '/LC_ID_DYLIB/ {found=1} found && /current version/ {print $3; exit}')
+    clang -dynamiclib -O2 -Wall -mmacosx-version-min=14.0 "-DX$codec" -install_name "@loader_path/$(basename "$lib")" \
+        -current_version "$version" -compatibility_version "$version" -o "$lib" packaging/no_x26x.c
+done
+# PyAV の版が上がって必要な名前が変わると、ここで読み込めずに止まる。書き出しに使う音声の形式も確かめる
+"$PYTHON" -I -B -c "
+import av
+for codec in ('libmp3lame', 'aac', 'flac', 'pcm_s16le'): av.Codec(codec, 'w')"
+
+echo "== ライセンスの一覧を作る"
+"$PYTHON" -I -B packaging/notices.py "$RESOURCES/THIRD_PARTY_NOTICES.txt"
+cp LICENSE "$RESOURCES/LICENSE.txt"
+
 echo "== アプリのファイルを入れる"
 cp app.py separator.py beats.py chords.py lyrics.py tab.py "$RESOURCES/app/"
 cp -R web models icon "$RESOURCES/app/"

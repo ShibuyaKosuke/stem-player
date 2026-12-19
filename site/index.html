@@ -33,7 +33,8 @@
     <h1><span>好きな曲を、</span><span>パートに分けて</span><span>練習する。</span></h1>
     <p class="lead">曲をボーカル・ドラム・ベース・ギターに分けて、自分のパートだけ消したり、ゆっくりにしたり。コードと歌詞、タブ譜も自動で付きます。Mac と Windows で動く、無料のアプリです。</p>
     <p class="actions">
-      <a class="button primary" href="#install">インストールの手順</a>
+      <a class="button primary" href="https://github.com/ShibuyaKosuke/stem-player/releases/latest/download/Stem-Player-mac-arm64.dmg">Mac 版をダウンロード</a>
+      <a class="button" href="#install">インストールの手順</a>
       <a class="button" href="https://github.com/ShibuyaKosuke/stem-player">GitHub で見る</a>
     </p>
   </div>
@@ -126,24 +127,22 @@
 
   <section class="install" id="install" aria-labelledby="install-title">
     <h2 id="install-title">インストール</h2>
-    <p>今はアプリをこちらで組み立てて配っていないので、少しだけコマンドを使います。どちらも、最初の1回だけです。</p>
+    <p>Mac 版はダウンロードして入れるだけです。Windows 版は、最初の1回だけ、少しコマンドを使います。</p>
     <div class="platforms">
       <div class="platform">
         <h3>Mac</h3>
         <p class="requires">Apple シリコン（M1 以降）の Mac、macOS 14 以降</p>
+        <p><a class="button primary" href="https://github.com/ShibuyaKosuke/stem-player/releases/latest/download/Stem-Player-mac-arm64.dmg">Mac 版をダウンロード</a></p>
+        <p class="requires">.dmg ファイル、約 160MB</p>
         <ol>
           <li>
-            <p><a href="https://brew.sh/ja/">Homebrew</a> を入れてから、ターミナルで uv を入れます。</p>
-            <pre><code>brew install uv</code></pre>
+            <p>ダウンロードしたファイルを開き、「Stem Player」を「アプリケーション」へドラッグします。</p>
           </li>
           <li>
-            <p><a href="https://github.com/ShibuyaKosuke/stem-player/archive/refs/heads/main.zip">Stem Player をダウンロード</a>して、好きな場所に展開します。</p>
+            <p>「アプリケーション」の Stem Player を開きます。初めてのときは、Apple の公証を受けていないアプリなので止められます。いったん閉じてください。</p>
           </li>
           <li>
-            <p>ターミナルで展開したフォルダに移り、アプリを作ります。</p>
-            <pre><code>cd ~/Downloads/stem-player-main
-./make_app.sh</code></pre>
-            <p>フォルダの中に「Stem Player」ができるので、ダブルクリックで起動します。</p>
+            <p>「システム設定」の「プライバシーとセキュリティ」を開き、下の方にある「このまま開く」を押します。次からは、そのまま開けます。</p>
           </li>
         </ol>
       </div>
