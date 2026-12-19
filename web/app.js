@@ -2450,6 +2450,78 @@ new ResizeObserver(() => {
   resizing = setTimeout(drawAll, 100);
 }).observe($('lanes'));
 
+/* ---------- メニューバー（Mac） ----------
+   項目は macmenu.py にある。ここでは、今できるか（can）・入っているか（on）・名前（title）を答え、選ばれた操作を行う。
+   なるべく画面のボタンに任せ、ボタンが押せないときはメニューも選べないようにする。 */
+const canPress = id => !$(id).disabled && $(id).getClientRects().length > 0;
+const press = (id, more = {}) => ({ can: () => canPress(id), run: () => $(id).click(), ...more });
+const pressed = id => () => $(id).getAttribute('aria-pressed') === 'true';
+const playing = run => ({ can: () => player.tracks.length > 0 && canPress('play'), run });
+const withSong = (run, can = () => true) => ({ can: () => !!currentSong() && can(currentSong()), run: () => run(currentSong()) });
+const changeRate = step => { player.setRate(Math.max(50, Math.min(150, Math.round(player.rate * 100) + step)) / 100); showTempo(); };
+const MENU = {
+  settings: press('settings'),
+  add: press('add'), 'add-folder': press('add-folder'), 'setlist-new': press('setlist-new'), export: press('export'),
+  search: { can: () => true, run: () => { $('search').focus(); $('search').select(); } },
+  rename: withSong(renameSong, song => song.status === 'done' && !song.syncing),
+  'song-setlists': withSong(openSongSetlists), reveal: withSong(song => act(song.id, 'reveal')), delete: withSong(remove),
+  'set-first': press('set-first'), 'reset-bars': press('reset-bars'), 'chord-edit': press('chord-edit'),
+  transcribe: { can: () => canPress('transcribe') || canPress('lyrics-retry'), run: transcribe },
+  'lyrics-edit': { can: () => canPress('lyrics-toggle') && !!lyrics.data, run: () => { openLyrics(); editLyrics(); } },
+  'tab-start': { can: () => ['tab-start', 'tab-retry', 'tab-redo'].some(canPress), run: startTab, title: () => canPress('tab-redo') ? '採譜し直す…' : '採譜する' },
+  'tab-edit': press('tab-edit'),
+  play: { ...playing(() => player.toggle()), title: () => player.playing ? '一時停止' : '再生' },
+  rewind: playing(() => player.seek(0)),
+  'bar-back': playing(() => moveBar(-1)), 'bar-forward': playing(() => moveBar(1)),
+  back: playing(() => player.seek(player.position - 5)), forward: playing(() => player.seek(player.position + 5)),
+  loop: press('loop', { on: pressed('loop') }),
+  section: { can: () => canPress('section') },
+  'section-save': { can: () => canPress('section') && !!player.loop, run: addSection },
+  'section-manage': { can: () => canPress('section') && sections.list?.length > 0, run: openSections },
+  'count-in': press('count-in', { on: pressed('count-in') }), metronome: press('metronome', { on: pressed('metronome') }),
+  slower: { can: () => canPress('speed') && player.rate > 0.5, run: () => changeRate(-5) },
+  faster: { can: () => canPress('speed') && player.rate < 1.5, run: () => changeRate(5) },
+  'speed-reset': { can: () => canPress('speed') && player.rate !== 1, run: () => $('speed-value').click() },
+  'key-down': press('key-down'), 'key-up': press('key-up'),
+  'key-reset': { can: () => canPress('key-value') && player.key !== 0, run: () => changeKey(0) },
+  'lyrics-toggle': press('lyrics-toggle', { on: () => canPress('lyrics-toggle') && !lyrics.hidden }),
+  'lyrics-all': { can: () => canPress('lyrics-toggle') && !!lyrics.data, run: openLyrics },
+  'tab-toggle': press('tab-toggle', { on: () => canPress('tab-toggle') && !$('tab').hidden }),
+  'tab-guitar': press('tab-guitar', { on: () => canPress('tab-guitar') && pressed('tab-guitar')() }),
+  'tab-bass': press('tab-bass', { on: () => canPress('tab-bass') && pressed('tab-bass')() }),
+  stage: { can: () => stage.open || canPress('stage-open'), on: () => stage.open, run: () => stage.open ? closeStage() : openStage() },
+};
+const IN_STAGE = new Set(['play', 'rewind', 'bar-back', 'bar-forward', 'back', 'forward', 'loop', 'section', 'count-in', 'metronome', 'stage']);
+
+/** 今、その操作をできるか。名前の入力などの画面を開いている間は、後ろの操作をさせない。 */
+const canRun = name => !document.querySelector('dialog[open]') && (!stage.open || IN_STAGE.has(name)) && !!MENU[name].can();
+
+function menuState() {
+  const items = Object.fromEntries(Object.entries(MENU).map(([name, item]) =>
+    [name, { can: canRun(name), on: !!item.on?.(), title: item.title?.() ?? '' }]));
+  return { items, sections: (player.tracks.length ? sections.list ?? [] : []).map(s => ({ name: s.name, on: sameRange(s, player.loop) })) };
+}
+
+/** メニューで選ばれた操作を行う（macmenu.py から呼ぶ）。 */
+function runMenu(name) {
+  closeSongMenu();
+  const [kind, index] = name.split(':');
+  if (!MENU[kind] || !canRun(kind)) return;
+  if (kind === 'section') applySection(Number(index));
+  else MENU[kind].run();
+}
+
+let sentMenu = null;
+/** 状態が変わるたびに、メニューへ知らせる（アプリのウィンドウから、読み込み後に呼ばれる）。 */
+function connectMenu() {
+  setInterval(() => {
+    const state = JSON.stringify(menuState());
+    if (state === sentMenu) return;
+    sentMenu = state;
+    api('/menu', { method: 'POST', body: state }, '/api').catch(() => { sentMenu = null; }); // 次の回にもう一度送る
+  }, 200);
+}
+
 refresh();
 loadSetlists();
 showLibraryPlace();

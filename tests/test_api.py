@@ -271,6 +271,17 @@ class ApiTest(unittest.TestCase):
         self.assertIn("著作権", body["error"])
         self.assertEqual(self.post("/api/songs?model=htdemucs", b"....")[0], 400, "名前がない")
 
+    def test_menu(self):
+        state = {"items": {"play": {"can": True, "on": False, "title": "再生"}}, "sections": []}
+        self.assertEqual(self.post("/api/menu", state)[0], 404, "メニューバーがない（Windows・--serve）")
+        menu = mock.Mock()
+        with mock.patch.object(app, "menu", menu):
+            self.assertEqual(self.post("/api/menu", state)[0], 200)
+            menu.update.assert_called_once_with(state)
+            menu.update.side_effect = KeyError("sections")
+            self.assertEqual(self.post("/api/menu", {"items": {}})[0], 400)
+        self.assertRegex(app.version(), r"^\d+\.\d+\.\d+$")
+
     def test_add_folder(self):
         self.assertEqual(self.post("/api/folder/choose")[1], {"can_choose": False, "folder": None}, "ブラウザで選ぶ")
         folder = self.tmp / "曲集"
