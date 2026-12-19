@@ -417,6 +417,8 @@ def main():
                 # Pythonとは別のアプリとしてタスクバーにまとめる
                 import ctypes
                 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("StemPlayer.App")
+                # インストーラが、起動中かどうかを見分けるための印（アプリが終わると消える）
+                ctypes.windll.kernel32.CreateMutexW(None, False, "StemPlayer.App")
             window = webview.create_window("Stem Player", url, width=1180, height=760, min_size=(820, 520),
                                            background_color="#16191d")
             if sys.platform == "darwin":

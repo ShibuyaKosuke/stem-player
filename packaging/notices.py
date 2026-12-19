@@ -1,4 +1,4 @@
-"""配布用のアプリに入れる、使っているソフトウェアとライセンスの一覧を作る（packaging/build_app.sh から呼ぶ）。
+"""配布用のアプリに入れる、使っているソフトウェアとライセンスの一覧を作る（packaging/build_app.sh と packaging/windows/build_installer.ps1 から呼ぶ）。
 
 使い方: <アプリの中の Python> packaging/notices.py <書き出すファイル>
 """
@@ -14,8 +14,7 @@ Stem Player: MIT License
 https://github.com/ShibuyaKosuke/stem-player
 
 このアプリには、次のソフトウェアが含まれています。LGPL のライブラリは、アプリの中の独立したファイル
-（Contents/Resources/python/lib/python3.11/site-packages の下の .dylib・.so）なので、差し替えられます
-（差し替えたあとは codesign --force --deep --sign - で署名し直してください）。
+{place}
 
 - Python: PSF License  https://www.python.org/  （組み立て: https://github.com/astral-sh/python-build-standalone）
 - FFmpeg: LGPL version 3 以降  https://ffmpeg.org/  （組み立て: https://github.com/PyAV-Org/pyav-ffmpeg）
@@ -24,6 +23,15 @@ https://github.com/ShibuyaKosuke/stem-player
 - libsoxr: LGPL version 2.1 以降  https://sourceforge.net/projects/soxr/
 - libsndfile: LGPL version 2.1 以降  https://github.com/libsndfile/libsndfile
 - Basic Pitch のモデル: Apache License 2.0  https://github.com/spotify/basic-pitch
+"""
+
+
+PLACE = {
+    "win32": "（python\\Lib\\site-packages の下の .dll・.pyd）なので、差し替えられます。",
+    "darwin": """（Contents/Resources/python/lib/python3.11/site-packages の下の .dylib・.so）なので、差し替えられます
+（差し替えたあとは codesign --force --deep --sign - で署名し直してください）。""",
+}
+WINDOWS_ONLY = """- Microsoft Visual C++ ランタイム: Microsoft の再頒布の条件による  https://visualstudio.microsoft.com/license-terms/
 """
 
 
@@ -44,7 +52,8 @@ def link(meta):
 
 def main(target):
     found = sorted(distributions(), key=lambda d: d.metadata["Name"].lower())
-    lines = [HEAD, "Python のパッケージ:", ""]
+    head = HEAD.replace("{place}", PLACE[sys.platform]) + (WINDOWS_ONLY if sys.platform == "win32" else "")
+    lines = [head, "Python のパッケージ:", ""]
     lines += [f"- {d.metadata['Name']} {d.version}: {license_name(d.metadata)}  {link(d.metadata)}" for d in found]
     texts = []
     for d in found:

@@ -1,5 +1,6 @@
 name: 配布用のアプリ
 
+# Windows 用のインストーラも作り、入れて動かして消すところまで確かめる（packaging/windows）。
 # Python と依存をすべて中に入れた Stem Player.app を作り（packaging/build_app.sh）、
 # Homebrew や uv がない状態で、起動と、学習済みのモデルでの処理の通し実行を確かめる。
 # できたアプリは、このワークフローの実行結果の「Artifacts」からダウンロードできる。#22
@@ -83,3 +84,32 @@ jobs:
           path: dist/Stem-Player-mac.zip
           retention-days: 14
           compression-level: 0  # zip 済み
+
+  windows:
+    name: Windows 用のインストーラを作る
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Inno Setup を用意する
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version 6.7.1 -y --no-progress }
+      - name: インストーラを作る
+        run: packaging/windows/build_installer.ps1
+      - name: 入れて、動かして、消す（uv・ffmpeg・Visual C++ の再頒布パッケージを使わない）
+        run: packaging/windows/test_installer.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Stem-Player-windows-screen
+          path: dist/windows-screen.png
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stem-Player-windows
+          path: dist/Stem-Player-windows-x64-setup.exe
+          retention-days: 14
+          compression-level: 0
