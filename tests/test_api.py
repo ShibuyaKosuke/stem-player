@@ -290,6 +290,17 @@ class ApiTest(unittest.TestCase):
         soundfile.write(buffer, np.zeros((44100, 2)), 44100, subtype="PCM_16", format="WAV")
         return buffer.getvalue()
 
+    def test_stem_order(self):
+        path, stems = f"/api/songs/{SONG}/stem-order", list(fixture.STEMS)
+        order = stems[::-1]
+        self.assertEqual(self.post(path, {"stems": order})[0], 200)
+        song = next(s for s in self.get("/api/songs")[1] if s["id"] == SONG)
+        self.assertEqual((song["stem_order"], song["stems"]), (order, stems), "分割の結果の順は変えない")
+        for bad in ({}, {"stems": "bass"}, {"stems": stems[1:]}, {"stems": stems + stems[:1]}, {"stems": [1] * len(stems)}, ["bass"]):
+            self.assertEqual(self.post(path, bad)[0], 400, bad)
+        self.assertEqual(separator.Library().songs[SONG]["stem_order"], order, "断ったら変えず、開き直しても残る")
+        self.assertEqual(self.post("/api/songs/nothing/stem-order", {"stems": stems})[0], 404)
+
     def test_export_download(self):
         """ブラウザで開いているとき（ウィンドウなし）は、ファイルを返す。"""
         wav = self.wav()

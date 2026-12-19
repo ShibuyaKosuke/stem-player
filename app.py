@@ -142,6 +142,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply({"ok": True})
                 except (AttributeError, KeyError, TypeError, ValueError) as e:
                     return self.reply({"error": str(e)}, 400)
+            if action == "stem-order":
+                try:
+                    if library.order_stems(song_id, self.read_json()["stems"]):
+                        return self.reply({"ok": True})
+                except (KeyError, TypeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
             if action == "retry" and library.retry(song_id):
                 return self.reply({"ok": True})
             if action == "analyze" and library.analyze(song_id):

@@ -53,6 +53,14 @@ h1 { font-size:17px; font-weight:600; margin:0; flex:1; overflow:hidden; text-ov
 .strip { padding:8px 14px; background:var(--panel); border-left:4px solid var(--c); display:grid; align-content:center; gap:6px; }
 .strip div { display:flex; gap:6px; align-items:center; }
 .strip strong { flex:1; font-weight:600; }
+/* パートの並べ替え */
+.lane-head { cursor:grab; touch-action:none; }
+.strip .grip { width:10px; height:16px; margin-left:-4px; padding:0; flex:none; border:0; border-radius:2px; cursor:inherit; background:#69737e;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16'%3E%3Cpath d='M1.5 3h2v2h-2zM1.5 7h2v2h-2zM1.5 11h2v2h-2zM6.5 3h2v2h-2zM6.5 7h2v2h-2zM6.5 11h2v2h-2z'/%3E%3C/svg%3E") center / contain no-repeat; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16'%3E%3Cpath d='M1.5 3h2v2h-2zM1.5 7h2v2h-2zM1.5 11h2v2h-2zM6.5 3h2v2h-2zM6.5 7h2v2h-2zM6.5 11h2v2h-2z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.lane-head:hover .grip { background:#c3cad1; }
+.strip .grip:focus-visible { background:var(--accent); }
+.lane.dragging { position:relative; z-index:1; background:var(--bg); box-shadow:0 6px 20px #000a, 0 0 0 1px #59626c; }
+.lane.dragging .lane-head { cursor:grabbing; }
 .strip .toggle { padding:1px 0; width:26px; font-size:12px; font-weight:600; }
 .toggle.mute[aria-pressed=true] { background:#e0604f; border-color:#e0604f; color:#fff; }
 .toggle.solo[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:#221a08; }
