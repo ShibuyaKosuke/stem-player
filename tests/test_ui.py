@@ -141,6 +141,31 @@ class UiTest(unittest.TestCase):
         self.assertEqual(self.js("[...document.querySelectorAll('[data-song]')].map(b => b.dataset.song)"),
                          ["song00000003", SONG], "セットリストの並び")
 
+    def song_menu(self, song_id, item):
+        self.page.click(f"[data-tool=more][data-for={song_id}]")
+        self.page.click(f"#song-menu {item}")
+
+    def test_song_menu(self):
+        other = "song00000002"
+        self.open_song()
+        self.song_menu(other, "#rename")  # 開いていない曲の名前を変える
+        self.ask_name("新しい名前")
+        self.page.wait_for_function(f"songs.find(s => s.id === '{other}').title === '新しい名前'")
+        self.assertEqual(self.js("currentSong().id"), SONG, "開いている曲は変わらない")
+        self.assertEqual(self.text("#title"), self.js("currentSong().title"))
+        self.song_menu(other, "#song-setlists")
+        self.page.check("#setlists-checks input")
+        self.page.wait_for_function(f"library.setlists[0].songs.includes('{other}')")
+        self.page.click("#setlists-close")
+        self.page.click(f"[data-song={other}]", button="right")  # 右クリックでも開く
+        self.page.keyboard.press("Escape")
+        self.assertTrue(self.page.is_hidden("#song-menu"))
+        self.page.select_option("#setlist", "live")  # 並べ替えのボタンと並んでも押せる
+        self.song_menu(other, "#delete")
+        self.page.wait_for_function(f"!songs.some(s => s.id === '{other}')")
+        self.assertIn("新しい名前", self.dialogs[-1], "選んだ曲を確かめる")
+        self.assertEqual(self.js("currentSong().id"), SONG)
+
     def test_chords_and_lyrics(self):
         self.open_song()
         self.js("player.seek(4.2)")

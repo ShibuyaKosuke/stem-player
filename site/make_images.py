@@ -275,6 +275,12 @@ def main():
             box = page.locator("#tab").bounding_box()  # コード・歌詞・タブ譜の所だけ
             save(page, "tab", {"x": 260, "y": 54, "width": 1100, "height": box["y"] + box["height"] - 54})
             page.click("#tab-toggle")
+            # 曲のメニュー（Wiki で使う。一覧の所だけ）
+            page.click(f"[data-tool=more][data-for={SONGS[0][0]}]")
+            page.hover("#rename")
+            box = page.locator("#song-menu").bounding_box()
+            save(page, "menu", {"x": 0, "y": 112, "width": box["x"] + box["width"] + 24, "height": box["y"] + box["height"] + 24 - 112})
+            page.keyboard.press("Escape")
             # ステージ（セットリストの順）
             page.select_option("#setlist", "live")
             page.click("#stage-open")

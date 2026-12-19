@@ -2,6 +2,8 @@
 
 **Stem Player** は、曲を楽器ごとの音（ステム）に分けて、同時に再生しながら練習するためのアプリです（Apple シリコンの Mac と Windows）。分割・解析・書き起こし・採譜は、すべて手元のパソコンの中で行います。曲をどこかへ送ることはありません。
 
+![Stem Player の画面。左に曲の一覧、上にコード・歌詞・タブ譜、中央にパートごとの波形、下に再生の操作が並ぶ](https://shibuyakosuke.github.io/stem-player/images/main.webp)
+
 ## できること
 
 | | |
