@@ -1,0 +1,59 @@
+name: リリース
+
+# 「v0.1.0」のようなタグを付けると、Mac 用のアプリを作って確かめ、.dmg を GitHub の Releases に置く。
+# 紹介ページ（site/index.html）の「ダウンロード」は、最新のリリースの Stem-Player-mac-arm64.dmg を指している。
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write  # リリースを作るのに必要
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    name: Mac 用の .dmg を作って公開する
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      APP: dist/Stem Player.app
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: タグと pyproject.toml の版が同じか
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::タグ $TAG と pyproject.toml の版 $VERSION が違います"; exit 1; }
+      - name: アプリを作る
+        run: packaging/build_app.sh dist
+      - name: .dmg にまとめる
+        run: packaging/make_dmg.sh dist
+      - name: .dmg から取り出したアプリで、モデルを通しで動かす（Homebrew・uv・ffmpeg なし）
+        run: |
+          MOUNT="$RUNNER_TEMP/dmg"; mkdir -p "$MOUNT"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" dist/Stem-Player-mac-arm64.dmg
+          ditto "$MOUNT/Stem Player.app" "$RUNNER_TEMP/Stem Player.app"
+          hdiutil detach "$MOUNT"
+          INSTALLED="$RUNNER_TEMP/Stem Player.app"
+          codesign --verify --deep --strict "$INSTALLED"
+          env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            STEM_PLAYER_SETTINGS="$RUNNER_TEMP/settings.json" STEM_PLAYER_APP_DIR="$INSTALLED/Contents/Resources/app" \
+            "$INSTALLED/Contents/Resources/python/bin/python3" tests/smoke_models.py
+      - name: リリースに置く
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'N'
+          ## Mac（Apple シリコン、macOS 14 以降）
+          1. 下の `Stem-Player-mac-arm64.dmg` をダウンロードして開き、Stem Player を「アプリケーション」へドラッグします
+          2. 初めて開くと「開いていません」と止められます（Apple の公証を受けていないため）。「システム設定」→「プライバシーとセキュリティ」を開き、下の方の「このまま開く」を押します
+
+          Windows の方は、[Wiki のインストール](https://github.com/ShibuyaKosuke/stem-player/wiki/インストール)を見てください。
+
+          含まれるソフトウェアとライセンスは、.dmg の中の「ライセンス.txt」にあります。
+          N
+          gh release create "$TAG" dist/Stem-Player-mac-arm64.dmg --verify-tag --title "Stem Player ${TAG#v}" --notes-file notes.md

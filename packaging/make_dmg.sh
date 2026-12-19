@@ -9,13 +9,14 @@ OUT="${1:-dist}"
 APP="$OUT/Stem Player.app"
 [ -d "$APP" ] || { echo "$APP がありません。先に packaging/build_app.sh を実行してください" >&2; exit 1; }
 codesign --verify --deep --strict "$APP"
-VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
-DMG="$OUT/Stem-Player-$VERSION-mac-arm64.dmg"
+# 紹介ページが最新のリリースのこの名前へリンクするので、版を入れない
+DMG="$OUT/Stem-Player-mac-arm64.dmg"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 chmod 755 "$WORK"  # mktemp のフォルダは本人しか開けない。dmg の一番上のフォルダになるので直す
 ditto "$APP" "$WORK/Stem Player.app"
+cp "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt" "$WORK/ライセンス.txt"
 ln -s /Applications "$WORK/Applications"
 rm -f "$DMG"
 # APFS にすると、同じ中身で倍の大きさになった
