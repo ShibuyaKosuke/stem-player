@@ -76,6 +76,10 @@ class UiTest(unittest.TestCase):
         self.original = separator.LIBRARY
         separator.LIBRARY = fixture.build(self.tmp / "library")
         app.library = separator.Library()
+        self.latest = mock.patch.object(app.updates, "fetch_latest", return_value="0.0.1")  # GitHub につながない
+        self.latest.start()
+        self.addCleanup(self.latest.stop)
+        separator.settings_path().unlink(missing_ok=True)
         self.page = self.browser.new_page(viewport={"width": 1280, "height": 820}, accept_downloads=True)
         self.page.set_default_timeout(15000)
         self.errors = []
@@ -174,6 +178,33 @@ class UiTest(unittest.TestCase):
                     break
                 self.page.wait_for_timeout(50)
             self.assertIn("items", menu.update.call_args[0][0])
+
+    def test_update_notice(self):
+        self.page.wait_for_function("update !== null")
+        self.assertTrue(self.page.is_hidden("#update"), "最新なら出さない")
+        app.updates.fetch_latest.return_value = "99.0.0"
+        with mock.patch.object(app.webbrowser, "open") as browser:
+            self.js("runMenu('check-update')")  # 確かめる画面が出て、開く
+            self.page.wait_for_selector("#update")
+            self.assertIn("99.0.0", self.text("#update-text"))
+            for _ in range(50):
+                if browser.called:
+                    break
+                self.page.wait_for_timeout(50)
+            browser.assert_called_once_with(f"{app.updates.RELEASES}/latest")
+            self.assertIn("99.0.0", self.dialogs[-1])
+            self.page.click("#update-open")
+            self.page.wait_for_timeout(200)
+            self.assertEqual(browser.call_count, 2)
+        self.page.click("#update-skip")
+        self.page.wait_for_selector("#update", state="hidden")
+        self.page.reload()
+        self.page.wait_for_function("update !== null")
+        self.assertTrue(self.page.is_hidden("#update"), "見送った版は、起動し直しても出さない")
+        self.page.click("#settings")
+        self.page.uncheck("#settings-update")
+        self.page.wait_for_function("update.enabled === false")
+        self.assertIs(separator.load_settings()["update_check"], False)
 
     def test_windows_menu_keys(self):
         # Windows では、Ctrl のショートカットを画面が受け取る（WebView2 で押したキーは、メニューバーに届かない）

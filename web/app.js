@@ -1409,6 +1409,37 @@ async function showLibraryPlace() {
   $('library-name').title = settingsInfo.library;
 }
 
+/* ---------- 新しい版のお知らせ ----------
+   確かめるのは updates.py（自動では1日1回まで）。演奏の邪魔をしないよう、自動のお知らせは左下に出すだけにする。 */
+let update = null; // { current, latest, enabled, available, notify }
+
+function showUpdate(status) {
+  update = status;
+  $('update').hidden = !status.notify;
+  setText('update-text', status.notify ? `新しい版 ${status.latest} があります（今は ${status.current}）` : '');
+  $('settings-update').checked = status.enabled;
+  setText('settings-version', status.current ? `今の版は ${status.current} です。` : '');
+}
+
+async function syncUpdate() {
+  try { showUpdate(await api('', {}, '/api/update')); } catch { /* 次の機会に確かめる */ }
+}
+
+const updateAction = (action, body = {}) => api(`/${action}`, { method: 'POST', body: JSON.stringify(body) }, '/api/update');
+async function openUpdate() {
+  try { await updateAction('open'); } catch (e) { alert(e.message); }
+}
+
+/** メニューの「新しい版を確かめる」。 */
+async function checkUpdate() {
+  try {
+    const status = await updateAction('check');
+    showUpdate(status);
+    if (!status.available) alert(status.current ? `お使いの ${status.current} は最新です。` : `公開されている最新の版は ${status.latest} です。`);
+    else if (confirm(`新しい版 ${status.latest} があります（今は ${status.current}）。ダウンロードのページを開きますか？`)) await openUpdate();
+  } catch (e) { alert(e.message); }
+}
+
 async function openSettings() {
   await showLibraryPlace();
   if (!settingsInfo) return;
@@ -2444,6 +2475,15 @@ $('tab-undo').onclick = undoTab;
 $('tab-prev').onclick = () => turnTabPage(-1);
 $('tab-next').onclick = () => turnTabPage(1);
 $('settings').onclick = openSettings;
+$('update-open').onclick = openUpdate;
+$('update-skip').onclick = async () => {
+  try { await updateAction('skip', { version: update.latest }); } catch (e) { alert(e.message); }
+  syncUpdate();
+};
+$('settings-update').onchange = async () => {
+  try { await updateAction('enable', { on: $('settings-update').checked }); } catch (e) { setText('settings-error', e.message); }
+  syncUpdate();
+};
 $('settings-cancel').onclick = () => $('settings-dialog').close();
 $('settings-apply').onclick = () => changeLibrary($('settings-path').value);
 $('settings-default').onclick = () => changeLibrary(settingsInfo.default);
@@ -2530,6 +2570,7 @@ const changeRate = step => { player.setRate(Math.max(50, Math.min(150, Math.roun
 const MENU = {
   settings: press('settings'),
   add: press('add'), 'add-folder': press('add-folder'), 'setlist-new': press('setlist-new'), export: press('export'),
+  'check-update': { can: () => true, run: checkUpdate },
   search: { can: () => true, run: () => { $('search').focus(); $('search').select(); } },
   rename: withSong(renameSong, song => song.status === 'done' && !song.syncing),
   'song-setlists': withSong(openSongSetlists), reveal: withSong(song => act(song.id, 'reveal')), delete: withSong(remove),
@@ -2609,4 +2650,6 @@ refresh();
 loadSetlists();
 showLibraryPlace();
 setInterval(refresh, 1000);
+syncUpdate();
+setInterval(syncUpdate, 3600 * 1000); // 開いたままでも気づけるように。実際に確かめるのは1日1回まで
 frame();

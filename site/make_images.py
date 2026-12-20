@@ -246,6 +246,7 @@ def main():
     separator.LIBRARY = work / "library"
     build_library(separator.LIBRARY)
     import app
+    separator.save_settings(update_check=False)  # 新しい版のお知らせを写さない
     app.library.shutdown()
     app.library = separator.Library()
     server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)

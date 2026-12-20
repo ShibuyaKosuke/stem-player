@@ -44,6 +44,11 @@
     <button id="reveal" role="menuitem" tabindex="-1">Finderで表示</button>
     <button id="delete" role="menuitem" tabindex="-1">削除</button>
   </div>
+  <div id="update" role="status" hidden>
+    <span id="update-text"></span>
+    <button id="update-open" class="primary" title="ダウンロードのページをブラウザで開く">ダウンロード</button>
+    <button id="update-skip" title="この版は知らせない" aria-label="この版は知らせない">×</button>
+  </div>
   <div class="library-place">
     <span id="library-name" title=""></span>
     <button id="settings" title="ライブラリの場所（同期フォルダで他のパソコンと共有するなど）">設定</button>
@@ -316,6 +321,11 @@
       <button id="settings-default" type="button">元の場所に戻す</button>
       <button id="settings-cancel" type="button">閉じる</button>
       <button id="settings-apply" class="primary" type="button">この場所にする</button>
+    </div>
+    <div class="update">
+      <h2>アプリの更新</h2>
+      <label class="move"><input id="settings-update" type="checkbox"> 新しい版が出たら知らせる</label>
+      <p class="hint">1日1回、GitHub で最新の版だけを確かめます。曲や使い方の情報は送りません。<span id="settings-version"></span></p>
     </div>
   </div>
 </dialog>

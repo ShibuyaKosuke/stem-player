@@ -92,7 +92,7 @@ MENUS = [
         ("キーボードの操作", f"{SITE}/wiki/再生と練習#キーボード"),
         ("困ったとき", f"{SITE}/wiki/困ったとき"),
         LINE,
-        ("新しい版を確かめる", f"{SITE}/releases/latest"),
+        ("新しい版を確かめる…", "check-update"),
         LINE,
         ("Stem Player について", "window:about"),
     ]),

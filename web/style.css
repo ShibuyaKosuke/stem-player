@@ -112,6 +112,9 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 .chord-bar button:hover { background:#272c32; }
 .chord-bar button[aria-current=true] { background:var(--accent); color:#221a08; }
 .chord-bar button.edited { text-decoration:underline dotted; text-underline-offset:3px; }
+#update { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:10px 12px; border-top:1px solid var(--line); font-size:12px; }
+#update span { flex:1 0 100%; }
+#update-open { flex:1; }
 .library-place { display:flex; align-items:center; gap:8px; padding:8px 12px; border-top:1px solid var(--line); font-size:12px; color:var(--dim); }
 .library-place span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #settings-dialog { width:min(560px, 92vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
@@ -131,6 +134,7 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #settings-error:empty { display:none; }
 #settings-dialog .actions { display:flex; gap:8px; }
 #settings-default { margin-right:auto; }
+#settings-dialog .update { display:grid; gap:8px; padding-top:14px; border-top:1px solid var(--line); }
 #sections-dialog { width:min(560px, 92vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
 #sections-dialog::backdrop { background:#0009; }
 #sections-dialog .body { display:grid; gap:12px; padding:18px 20px; }
