@@ -405,6 +405,9 @@ async function saveChord(mode) {
 }
 
 /* ---------- 歌詞 ---------- */
+/** 書き起こし・採譜を中止できる状態か。ほかのパソコンで行っているものは止められない。 */
+const canCancel = (song, state) => ['queued', 'processing'].includes(state) && !song.elsewhere;
+
 const lyrics = { songId: null, data: null, shown: null, hidden: false, draft: null }; // hiddenは曲を切り替えても引き継ぐ。draftは直している途中の行
 
 /** 再生位置の行（歌い始めた最後の行）の番号。まだ1行目より前なら-1。 */
@@ -422,13 +425,15 @@ async function syncLyrics() {
   $('lyrics-toggle').hidden = state == null;
   setText('lyrics-toggle', lyrics.hidden ? '歌詞を表示' : '歌詞を隠す');
   $('lyrics-all').hidden = !lyrics.data;
+  $('lyrics-stop').hidden = !canCancel(song, state);
   $('lyrics-retry').hidden = state !== 'error';
   setText('lyrics-note', {
     queued: '歌詞の書き起こしを待っています…',
     processing: song.lyrics_progress ? `歌詞を書き起こしています… ${song.lyrics_progress}%`
       : '歌詞を書き起こす準備をしています。初回はモデル（約1.6GB）をダウンロードするため時間がかかります。',
     error: `歌詞を書き起こせませんでした${song.lyrics_error ? `（${song.lyrics_error}）` : ''}`,
-    done: lyrics.data && !lyrics.data.lines.length ? '歌詞を聞き取れませんでした。' : '',
+    done: song.lyrics_error ? `書き起こし直せなかったので、前の歌詞です（${song.lyrics_error}）`
+      : lyrics.data && !lyrics.data.lines.length ? '歌詞を聞き取れませんでした。' : '',
   }[state] ?? '');
   if (state === 'done' && !lyrics.data) {
     try {
@@ -693,6 +698,8 @@ async function syncTab() {
   }
   $('tab-staff').hidden = !data?.notes.length && !tab.editing;
   $('tab-start').hidden = state != null;
+  $('tab-stop').hidden = !canCancel(song, state);
+  $('tab-stop').onclick = () => act(song.id, `cancel?job=${field}`);
   $('tab-retry').hidden = state !== 'error';
   $('tab-redo').hidden = !data;
   $('tab-edit').hidden = !data;
@@ -703,7 +710,7 @@ async function syncTab() {
     queued: `${label}のタブ譜の採譜を待っています…`,
     processing: `${label}の音を聞き取っています… ${song[`${field}_progress`] ?? 0}%`,
     error: `${label}のタブ譜を作れませんでした${error ? `（${error}）` : ''}`,
-    done: !data ? '' : !data.notes.length ? (data.edited ? `${label}の音をすべて消しました。` : `${label}の音を聞き取れませんでした。`)
+    done: !data ? '' : error ? `採譜し直せなかったので、前のタブ譜です（${error}）` : !data.notes.length ? (data.edited ? `${label}の音をすべて消しました。` : `${label}の音を聞き取れませんでした。`)
       : `${data.edited ? '手で直したタブ譜です。' : '自動の採譜です。間違いもあります。'}${tuningNote(data)}${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
   }[state] ?? '');
   if (state === 'done' && !data) {
@@ -1674,7 +1681,7 @@ function renderSongs() {
     const state = song.elsewhere && ['queued', 'processing'].includes(song.status) ? `${song.worker_name || '別のパソコン'}で分割中`
       : song.syncing ? '同期を待っています'
         : { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%` : '分割の準備中…',
-          done: MODELS[song.model], error: '失敗' }[song.status];
+          done: MODELS[song.model], error: song.cancelled ? '中止' : '失敗' }[song.status];
     note.textContent = song.artist ? `${song.artist} · ${state}` : state;
     note.className = song.status;
     button.dataset.song = song.id;
@@ -1752,7 +1759,7 @@ function render() {
   else if (song.status === 'error') say(song.error, ['もう一度分割する', () => act(song.id, 'retry')], ['削除', () => remove(song)]);
   else say(song.status === 'queued' ? '前の曲の分割が終わるのを待っています。'
     : song.progress ? `「${song.title}」を分割しています… ${song.progress}%`
-      : '分割の準備をしています。初回はモデルをダウンロードするため時間がかかります。', ['中止して削除', () => remove(song)]);
+      : '分割の準備をしています。初回はモデルをダウンロードするため時間がかかります。', ['中止', () => act(song.id, 'cancel?job=separate')], ['中止して削除', () => remove(song)]);
 }
 
 async function refresh() {
@@ -2450,6 +2457,7 @@ $('chord-cancel').onclick = () => $('chord-dialog').close();
 $('transcribe').onclick = transcribe;
 $('lyrics-toggle').onclick = () => { lyrics.hidden = !lyrics.hidden; syncLyrics(); };
 $('lyrics-retry').onclick = transcribe;
+$('lyrics-stop').onclick = () => act(selected, 'cancel?job=lyrics');
 $('lyrics-redo').onclick = () => { $('lyrics-dialog').close(); transcribe(); };
 $('lyrics-edit').onclick = () => editLyrics();
 $('lyrics-add').onclick = addLyricLine;

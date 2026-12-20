@@ -276,6 +276,11 @@ def move_folder(source, target):
     shutil.rmtree(source, ignore_errors=True)
 
 
+CANCELLABLE = ("separate", "lyrics", *TABS.values())  # 中止できる処理。拍とコードの解析は短く、ほかの機能の前提になるので止めない
+# 中止した分割。以前の版でも「失敗」として扱えて、やり直せるようにする
+CANCELLED = {"status": "error", "error": "分割を中止しました。", "progress": 0, "cancelled": True}
+
+
 class Library:
     def __init__(self):
         self.lock = threading.RLock()
@@ -285,7 +290,8 @@ class Library:
         self.queued = set()     # 順番待ちの曲（このパソコンの処理）
         self.scanned = 0
         self.process = None
-        self.running_id = None
+        self.running_id = self.running_job = None
+        self.stopping = False   # 実行中の処理の中止を頼まれたか
         if self._open():
             self._load()
         threading.Thread(target=self._worker, daemon=True).start()
@@ -600,7 +606,7 @@ class Library:
             song = self.songs.get(song_id)
             if not song or song["status"] != "error":
                 return False
-            song.update(status="queued", progress=0, error=None)
+            song.update(status="queued", progress=0, error=None, cancelled=False)
             self._save(song)
         self._enqueue(song_id, "separate")
         return True
@@ -663,10 +669,42 @@ class Library:
             if (not song or song["status"] != "done" or stem not in song["stems"]
                     or song[kind] in ("queued", "processing")):
                 return False
-            song.update({kind: "queued", f"{kind}_progress": 0})
+            song.update({kind: "queued", f"{kind}_progress": 0, f"{kind}_error": None})
             self._save(song)
         self._enqueue(song_id, kind)
         return True
+
+    def cancel(self, song_id, job):
+        """このパソコンで順番待ちか実行中の、分割（separate）・書き起こし（lyrics）・採譜（tab / bass_tab）を中止する。"""
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song or job not in CANCELLABLE or song.get("worker") not in (None, DEVICE):
+                return False
+            if (self.running_id, self.running_job) == (song_id, job):
+                self.stopping = True  # 状態は、止まったのを確かめてからワーカーが直す
+                if self.process:
+                    self.process.terminate()
+                return True
+            if song["status" if job == "separate" else job] != "queued":
+                return False
+            with self.pending.mutex:  # ワーカーがちょうど取り出していれば、ここにはない（_run_job が状態を見て飛ばす）
+                if (song_id, job) in self.pending.queue:
+                    self.pending.queue.remove((song_id, job))
+                waiting = any(i == song_id for i, _ in self.pending.queue)
+            if not waiting:
+                self.queued.discard(song_id)
+            if job == "separate":
+                song.update(CANCELLED)
+            else:
+                self._keep_previous(song, job)
+            self._save(song)
+        return True
+
+    def _keep_previous(self, song, kind, error=None):
+        """書き起こし・採譜を終えられなかったとき、前の結果があればそれに戻す。なければ、error があれば失敗、なければ未実行にする。"""
+        previous = (LIBRARY / song["id"] / f"{kind}.json").exists()
+        song.update({kind: "done" if previous else "error" if error else None,
+                     f"{kind}_progress": 100 if previous else 0, f"{kind}_error": error})
 
     def adjust(self, song_id, first_beat, bar_scale):
         """小節の数え方の手動補正を保存する。first_beatは1小節目の頭の秒数。"""
@@ -1010,7 +1048,9 @@ class Library:
             song = self.songs.get(song_id)
             if not song:
                 return
-            self.running_id = song_id
+            if job in CANCELLABLE and song["status" if job == "separate" else job] != "queued":
+                return  # 始める直前に中止された
+            self.running_id, self.running_job, self.stopping = song_id, job, False
             if job == "separate":
                 song["status"] = "processing"
         folder = LIBRARY / song_id
@@ -1039,7 +1079,9 @@ class Library:
             self.process = self.running_id = None
             if song_id not in self.songs:  # 処理中に削除された
                 return
-            if error:
+            if error and self.stopping:
+                song.update(CANCELLED)
+            elif error:
                 song.update(status="error", error=error)
             else:
                 song.update(status="done", progress=100, stems=stems)
@@ -1062,9 +1104,10 @@ class Library:
             elif job == "beats" and song["beats"] == "done":
                 song["chords"] = "error"  # 拍は解析できた。続くコードの解析を予約できなかった
             elif song[job] != "done":
-                song[job] = "error"
-                if job not in ("beats", "chords"):
-                    song.update({f"{job}_progress": 0, f"{job}_error": str(error)})
+                if job in ("beats", "chords"):
+                    song[job] = "error"
+                else:
+                    self._keep_previous(song, job, str(error))
             try:
                 self._save(song)
             except OSError:
@@ -1091,37 +1134,45 @@ class Library:
                 self._save(song)
 
     def _run_with_progress(self, song, kind, source, script=None, *options):
-        """{script}.py（省略時は{kind}.py）を別プロセスで実行し、結果を {kind}.json に書き出させる。
+        """{script}.py（省略時は{kind}.py）を別プロセスで実行し、結果を {kind}.json に置く。
+        途中で失敗・中止しても前の結果が残るよう、一時フォルダに書き出させ、できてから置き換える。
         進捗を song[f"{kind}_progress"] に、失敗の理由を song[f"{kind}_error"] に残す。"""
-        output = LIBRARY / song["id"] / f"{kind}.json"
-        output.unlink(missing_ok=True)
-        log, code = [], None
+        log, code, result = [], None, None
         try:
-            with self.lock:
-                if song["id"] in self.songs:
-                    song[kind] = "processing"
-                    self.process = start(
-                        [str(Path(__file__).with_name(f"{script or kind}.py")), str(source), str(output), *options],
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-            if self.process:
-                with self.process.stdout as lines:
-                    for text in lines:
-                        if match := PROGRESS.match(text.strip()):
-                            song[f"{kind}_progress"] = int(match[1])
-                        elif text.strip():
-                            log = (log + [text.strip()])[-20:]
-                code = self.process.wait()
-        except OSError as e:
+            with tempfile.TemporaryDirectory(prefix="stem-player-", ignore_cleanup_errors=True) as work:
+                output = Path(work) / f"{kind}.json"
+                with self.lock:
+                    if song["id"] in self.songs and not self.stopping:
+                        song[kind] = "processing"
+                        self.process = start(
+                            [str(Path(__file__).with_name(f"{script or kind}.py")), str(source), str(output), *options],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+                if self.process:
+                    with self.process.stdout as lines:
+                        for text in lines:
+                            if match := PROGRESS.match(text.strip()):
+                                song[f"{kind}_progress"] = int(match[1])
+                            elif text.strip():
+                                log = (log + [text.strip()])[-20:]
+                    code = self.process.wait()
+                if code == 0:
+                    result = json.loads(output.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
             log.append(str(e))
         with self.lock:
             self.process = self.running_id = None
-            if song["id"] in self.songs:
-                ok = code == 0 and output.exists()
-                if ok:  # 書き起こし直したら、前の結果に対する手直しは捨てる
-                    output.with_name(f"{kind}_edits.json").unlink(missing_ok=True)
-                song.update({kind: "done" if ok else "error", f"{kind}_progress": 100 if ok else 0,
-                             f"{kind}_error": None if ok else (log[-1] if log else f"終了コード {code}")})
-                self._save(song)
+            if song["id"] not in self.songs:
+                return
+            if self.stopping:
+                self._keep_previous(song, kind)
+            elif result is None:
+                self._keep_previous(song, kind, log[-1] if log else f"終了コード {code}")
+            else:
+                path = LIBRARY / song["id"] / f"{kind}.json"
+                self._write(path, result)
+                path.with_name(f"{kind}_edits.json").unlink(missing_ok=True)  # 前の結果に対する手直しは捨てる
+                song.update({kind: "done", f"{kind}_progress": 100, f"{kind}_error": None})
+            self._save(song)
 
     def _separate(self, song):
         folder = LIBRARY / song["id"]
@@ -1145,8 +1196,8 @@ class Library:
         # 指定しないとDemucsはCUDAがあれば使うので、CPUのときも明示する（STEM_PLAYER_CPU で確実にCPUにできるように）
         command[2:2] = ["-d", device() or "cpu"]
         with self.lock:
-            if song["id"] not in self.songs:
-                raise RuntimeError("削除されました")
+            if song["id"] not in self.songs or self.stopping:
+                raise RuntimeError("中止または削除されました")
             self.process = process = start(command, env={"PYTORCH_ENABLE_MPS_FALLBACK": "1"},
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         code, log = self._follow(process, song)

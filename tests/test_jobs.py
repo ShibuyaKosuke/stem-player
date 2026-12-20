@@ -6,6 +6,7 @@ Demucs などの子プロセスは、本物の代わりに偽物（FakeProcess�
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -223,6 +224,109 @@ class JobTest(unittest.TestCase):
             with self.subTest(first=first, scale=scale), self.assertRaises(ValueError):
                 self.lib.adjust(song["id"], first, scale)
         self.assertFalse(self.lib.adjust("nothing", None, 1))
+
+    def sleeping(self, only=lambda command: True):
+        """本物の子プロセスを起動し、止められるまで眠らせる。only に当てはまらないものは偽物のまま。"""
+        started = []
+
+        def start(command, env=None, **options):
+            if not only(command):
+                return self.starter(command, env, **options)
+            started.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **options))
+            return started[-1]
+        patcher = mock.patch.object(separator, "start", start)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: [p.kill() for p in started if p.poll() is None])
+        return started
+
+    def until(self, condition):
+        for _ in range(400):
+            if condition():
+                return
+            time.sleep(0.025)
+        self.fail("待っていた状態になりませんでした")
+
+    def test_cancel_separation(self):
+        started = self.sleeping(lambda command: "demucs" in command and not started)
+        first, second, third = self.add("一曲目.wav"), self.add("二曲目.wav"), self.add("三曲目.wav")
+        self.until(lambda: started)
+        self.assertTrue(self.lib.cancel(second["id"], "separate"), "順番待ち")
+        self.assertFalse(self.lib.cancel(second["id"], "separate"), "もう止めるものがない")
+        self.assertTrue(self.lib.cancel(first["id"], "separate"), "実行中")
+        self.assertEqual(self.wait(third["id"])["status"], "done", "次の処理へ進む")
+        self.assertIsNotNone(started[0].poll(), "子プロセスを止める")
+        for song in (first, second):
+            stopped = self.wait(song["id"])
+            self.assertEqual((stopped["status"], stopped["cancelled"], stopped["error"]), ("error", True, "分割を中止しました。"))
+        self.assertTrue(self.lib.retry(second["id"]))
+        again = self.wait(second["id"])
+        self.assertEqual((again["status"], again["cancelled"]), ("done", False), "やり直せる")
+        self.assertFalse(self.lib.cancel(second["id"], "separate"), "終わった曲は変えない")
+
+    def with_lyrics(self):
+        song = self.add()
+        self.wait(song["id"], lambda s: s["beats"] == "error")
+        folder = self.tmp / song["id"]
+        (folder / "lyrics.json").write_text(json.dumps({"lines": [{"start": 0, "end": 1, "text": "前の歌詞"}]}), encoding="utf-8")
+        with self.lib.lock:
+            self.lib.songs[song["id"]]["lyrics"] = "done"
+        self.lib.edit_lyrics(song["id"], [{"start": 0, "end": 1, "text": "手で直した歌詞"}])
+        return song["id"]
+
+    def test_redo_keeps_the_previous_result(self):
+        song_id = self.with_lyrics()
+        text = lambda: self.lib.lyrics(song_id)["lines"][0]["text"]
+        # 失敗したとき（偽物は、歌詞の書き起こしを失敗させる）
+        self.assertTrue(self.lib.transcribe(song_id))
+        failed = self.wait(song_id, lambda s: s["lyrics"] == "done")
+        self.assertEqual((failed["lyrics_error"], text()), ("失敗しました", "手で直した歌詞"))
+        # 中止したとき
+        started = self.sleeping()
+        self.assertTrue(self.lib.transcribe(song_id))
+        self.until(lambda: started)
+        self.assertTrue(self.lib.cancel(song_id, "lyrics"))
+        stopped = self.wait(song_id, lambda s: s["lyrics"] == "done")
+        self.assertEqual((stopped["lyrics_error"], text()), (None, "手で直した歌詞"))
+
+        # 終わったときは、新しい結果に置き換えて、手直しを捨てる
+        def finish(command, env=None, **options):
+            Path(command[2]).write_text(json.dumps({"lines": [{"start": 0, "end": 1, "text": "新しい歌詞"}]}), encoding="utf-8")
+            process = FakeProcess()
+            process.stdout = io.StringIO("progress 99\n")
+            return process
+        with mock.patch.object(separator, "start", finish):
+            self.assertTrue(self.lib.transcribe(song_id))
+            self.wait(song_id, lambda s: s["lyrics"] == "done")
+        self.assertEqual((text(), self.lib.lyrics(song_id)["edited"]), ("新しい歌詞", False))
+
+    def test_cancel_and_start_again(self):
+        song_id = self.wait(self.add()["id"], lambda s: s["beats"] == "error")["id"]
+        other = self.add("先に動く曲.wav")["id"]
+        self.wait(other, lambda s: s["beats"] == "error")
+        started = self.sleeping()
+        self.lib.transcribe_tab(other, "bass")
+        self.until(lambda: started)
+        self.assertTrue(self.lib.transcribe(song_id))
+        self.assertTrue(self.lib.cancel(song_id, "lyrics"))
+        self.assertIsNone(self.lib.songs[song_id]["lyrics"], "前の結果がなければ、始める前に戻る")
+        self.assertNotIn(song_id, self.lib.queued)
+        self.assertTrue(self.lib.transcribe(song_id))
+        self.assertTrue(self.lib.cancel(other, "bass_tab"))
+        self.until(lambda: len(started) == 2)
+        self.assertTrue(self.lib.cancel(song_id, "lyrics"))
+        self.until(lambda: self.lib.running_id is None and self.lib.pending.empty())
+        self.assertEqual(len(started), 2, "やり直した1回だけ動く")
+        self.assertEqual((self.lib.songs[other]["bass_tab"], self.lib.songs[song_id]["lyrics"]), (None, None))
+
+    def test_cancel_rejects(self):
+        song_id = self.wait(self.add()["id"], lambda s: s["beats"] == "error")["id"]
+        self.assertFalse(self.lib.cancel("nothing", "lyrics"))
+        self.assertFalse(self.lib.cancel(song_id, "beats"))
+        with self.lib.lock:
+            self.lib.songs[song_id].update(lyrics="queued", worker="別のパソコン")
+        self.assertFalse(self.lib.cancel(song_id, "lyrics"), "ほかのパソコンの処理は止めない")
+        self.assertEqual(self.lib.songs[song_id]["lyrics"], "queued")
 
     def test_delete_while_queued(self):
         first, second = self.add(), self.add()
