@@ -1,5 +1,6 @@
 """曲の整理（名前の変更・セットリスト）のテスト。実行: python3 -m unittest discover tests"""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -125,7 +126,9 @@ class LibraryTest(unittest.TestCase):
         self.lib.update_setlist(setlist["id"], songs=["song0"])
         path = self.library / "setlists.json"
         good = path.read_text(encoding="utf-8")
+        before = path.stat()
         path.write_text(good[:20], encoding="utf-8")  # 同期の途中
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))  # 更新時刻が同じでも、変わったことに気づく
         self.assertEqual(self.lib.list_setlists()[0]["songs"], ["song0"], "前の内容を出し続ける")
         again = separator.Library()  # 読めないまま起動した
         for lib in (self.lib, again):
