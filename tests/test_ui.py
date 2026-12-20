@@ -207,6 +207,27 @@ class UiTest(unittest.TestCase):
         self.page.wait_for_function("update.enabled === false")
         self.assertIs(separator.load_settings()["update_check"], False)
 
+    def test_share_to_mobile(self):
+        self.page.click("#settings")
+        self.page.wait_for_selector("#settings-update")
+        self.assertFalse(self.page.is_visible("#share-open"))  # 有効にしていなければ出さない
+        self.page.keyboard.press("Escape")
+        separator.save_settings(share=True)
+        self.page.click("#settings")
+        with mock.patch("share.addresses", return_value=["127.0.0.1"]):
+            self.page.click("#share-open")
+            self.page.wait_for_selector("#share-code svg")
+        self.assertTrue(app.share.status()["active"])
+        app.share.sent[SONG] = "一曲目"
+        self.page.wait_for_function("document.getElementById('share-status').textContent.includes('1曲を送りました')")
+        self.page.keyboard.press("Escape")  # 閉じたら、送るのをやめる
+        self.page.wait_for_function("!document.querySelector('#share-code svg')")
+        for _ in range(50):
+            if not app.share.status()["active"]:
+                break
+            self.page.wait_for_timeout(100)
+        self.assertFalse(app.share.status()["active"])
+
     def test_windows_menu_keys(self):
         # Windows では、Ctrl のショートカットを画面が受け取る（WebView2 で押したキーは、メニューバーに届かない）
         self.open_song()

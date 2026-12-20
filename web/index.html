@@ -339,11 +339,26 @@
       <button id="settings-cancel" type="button">閉じる</button>
       <button id="settings-apply" class="primary" type="button">この場所にする</button>
     </div>
+    <div id="settings-share" class="update" hidden>
+      <h2>スマホ・タブレット</h2>
+      <p class="hint">同じ Wi-Fi の iPhone・iPad のアプリに、分割した曲とセットリストを送ります。</p>
+      <div><button id="share-open" type="button">スマホ・タブレットに送る…</button></div>
+    </div>
     <div class="update">
       <h2>アプリの更新</h2>
       <label class="move"><input id="settings-update" type="checkbox"> 新しい版が出たら知らせる</label>
       <p class="hint">1日1回、GitHub で最新の版だけを確かめます。曲や使い方の情報は送りません。<span id="settings-version"></span></p>
     </div>
+  </div>
+</dialog>
+<dialog id="share-dialog" aria-labelledby="share-dialog-title">
+  <div class="body">
+    <h2 id="share-dialog-title">スマホ・タブレットに送る</h2>
+    <p>同じ Wi-Fi につないだ iPhone・iPad の<strong>カメラ</strong>で、この QR コードを読み取ってください。Stem Player のアプリが開きます。</p>
+    <div id="share-code" role="img" aria-label="アプリで読み取る QR コード"></div>
+    <p id="share-status" role="status"></p>
+    <p class="hint">この画面を閉じると、送るのをやめます。QR コードを読み取った人は曲を受け取れるので、ほかの人に見せないでください。つながらないときは、パソコンのファイアウォールで Stem Player の受信を許可してください。</p>
+    <div class="actions"><button id="share-close" type="button">閉じる</button></div>
   </div>
 </dialog>
 <div id="drop" hidden>曲やフォルダをここにドロップして追加</div>

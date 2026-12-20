@@ -42,10 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      # テストで使うのはこの4つだけ。torchなど数GBの依存は入れない（バージョンはuv.lockに合わせる）。
+      # テストで使うのはこの5つだけ。torchなど数GBの依存は入れない（バージョンはuv.lockに合わせる）。
       # 画面のテスト（test_ui）は Playwright がないので飛ばし、下の「画面の操作」で動かす
       - run: >
-          uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with onnxruntime==1.32.0 --with av==18.1.1
+          uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with onnxruntime==1.32.0 --with av==18.1.1 --with segno==1.6.6
           --with coverage==7.18.0
           coverage run --data-file=coverage/.coverage.python -m unittest discover -v tests
       - uses: actions/upload-artifact@v4
@@ -65,7 +65,7 @@ jobs:
       # テスト用のライブラリでサーバーを立て、Chromium で曲の再生・区間・タブ譜の編集・書き出し・ステージなどを操作する
       # 画面で実行された JavaScript の行（STEM_PLAYER_JS_COVERAGE）と、サーバー側の Python の行も測る
       - run: >
-          uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with av==18.1.1 --with playwright==1.66.0
+          uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with av==18.1.1 --with segno==1.6.6 --with playwright==1.66.0
           --with coverage==7.18.0
           sh -c "playwright install --with-deps chromium && coverage run --data-file=coverage/.coverage.ui -m unittest -v tests.test_ui"
         env:

@@ -51,7 +51,7 @@ Remove-Item -Recurse -Force "$site\torch\include", "$home_\Scripts" -ErrorAction
 Get-ChildItem "$site\torch\lib\*.lib" | Remove-Item -Force
 
 Write-Host "== アプリのファイルを入れる"
-Copy-Item app.py, separator.py, beats.py, chords.py, lyrics.py, tab.py, updates.py, winmenu.py, pyproject.toml "$stage\app"  # pyproject.toml は、アプリが自分の版を知るため
+Copy-Item app.py, separator.py, share.py, beats.py, chords.py, lyrics.py, tab.py, updates.py, winmenu.py, pyproject.toml "$stage\app"  # pyproject.toml は、アプリが自分の版を知るため
 Copy-Item -Recurse web, models, icon "$stage\app"
 Copy-Item packaging\windows\launch.py $stage
 # 入れるときに日時が変わっても使えるよう、日時を見ない形式の .pyc を作る
