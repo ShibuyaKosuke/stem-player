@@ -8,6 +8,7 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -151,6 +152,51 @@ class JobTest(unittest.TestCase):
         self.starter.fail = "RuntimeError: out of memory"
         song = self.wait(self.add()["id"])
         self.assertEqual(song["error"], "分割に失敗しました: RuntimeError: out of memory", "最後のログを理由にする")
+
+    def test_goes_on_after_a_save_error(self):
+        # 曲の情報を保存できなくても、次の処理は進み、失敗した曲はやり直せる
+        write, broken = self.lib._write, []
+
+        def failing(path, data):
+            if path.parent.name in broken and threading.current_thread() is not threading.main_thread():
+                raise OSError(28, "容量が足りません")
+            return write(path, data)
+        with mock.patch.object(self.lib, "_write", failing), mock.patch.object(separator.uuid, "uuid4") as new_id:
+            new_id.return_value.hex = "first0000000"
+            broken.append("first0000000")
+            first = self.add("一曲目.wav")
+            new_id.return_value.hex = "second000000"
+            second = self.add("二曲目.wav")
+            self.assertEqual(self.wait(second["id"])["status"], "done")
+            stuck = self.wait(first["id"])
+            self.assertEqual((stuck["status"], stuck["beats"]), ("done", "error"), "分割の結果は使える")
+            broken.clear()
+            self.assertTrue(self.lib.analyze(first["id"]), "解析をやり直せる")
+        self.wait(first["id"], lambda s: s["beats"] == "error")
+        self.assertIsNone(self.lib.running_id)
+
+    def test_locked_file_is_retried(self):
+        song = self.add()
+        self.wait(song["id"], lambda s: s["beats"] == "error")
+        replace, calls = Path.replace, []
+
+        def locked(path, target):  # 同期アプリが、はじめの2回だけ開いている
+            calls.append(target)
+            if len(calls) <= 2:
+                raise PermissionError(13, "使用中")
+            return replace(path, target)
+        with mock.patch.object(Path, "replace", locked):
+            self.assertTrue(self.lib.rename(song["id"], "新しい名前"))
+        self.assertEqual(len(calls), 3)
+        self.assertIn("新しい名前", (self.tmp / song["id"] / "meta.json").read_text(encoding="utf-8"))
+
+    def test_work_folder_is_removed(self):
+        work = self.tmp.parent / f"{self.tmp.name}-work"
+        with mock.patch.object(separator.tempfile, "mkdtemp", side_effect=lambda **_: (work.mkdir(), str(work))[1]), \
+                mock.patch.object(separator.shutil, "move", side_effect=OSError(28, "容量が足りません")):
+            song = self.wait(self.add()["id"])
+        self.assertEqual(song["status"], "error")
+        self.assertFalse(work.exists(), "作業用のファイルを残さない")
 
     def test_not_audio(self):
         song = self.wait(self.add("文書.mp3", b"this is not audio" * 100)["id"])

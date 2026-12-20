@@ -236,22 +236,64 @@ MAX_TAB_NOTES = 20000
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
 
 
+def move_folder(source, target):
+    """曲のフォルダを移す。別のディスクへは、一時的な名前でコピーし、そろってから名前を変える
+    （失敗したときに、途中までのコピーを「移動済みの曲」と間違えないように）。"""
+    try:
+        os.rename(source, target)
+        return
+    except OSError:
+        pass  # 別のディスクなので、コピーして移す
+    partial = target.with_name(f".moving-{target.name}")
+    shutil.rmtree(partial, ignore_errors=True)
+    try:
+        shutil.copytree(source, partial)
+        if target.is_dir():  # 戻すとき、消しきれなかった元のフォルダが残っていることがある
+            shutil.rmtree(target)
+        partial.replace(target)
+    except OSError:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    shutil.rmtree(source, ignore_errors=True)
+
+
 class Library:
     def __init__(self):
-        LIBRARY.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
-        self.songs = {}
-        self.setlists = []  # [{ id, name, songs: [曲のid（並び順）] }]
+        self.unavailable = None  # ライブラリの場所を使えないとき（外付けディスクを外したなど）の説明
+        self._reset()
         self.pending = queue.Queue()
         self.queued = set()     # 順番待ちの曲（このパソコンの処理）
-        self.mtimes = {}        # meta.json の更新時刻。他のパソコンでの変更を見つけるのに使う
-        self.setlists_mtime = None
-        self.syncing = set()    # ステムがまだ同期されていない曲
         self.scanned = 0
         self.process = None
         self.running_id = None
-        self._load()
+        if self._open():
+            self._load()
         threading.Thread(target=self._worker, daemon=True).start()
+
+    def _reset(self):
+        self.songs = {}
+        self.setlists = []  # [{ id, name, songs: [曲のid（並び順）] }]。まだ同期されていない曲のidも入っている
+        self.setlists_unreadable = False  # setlists.json はあるが読めない（同期の途中など）
+        self.mtimes = {}        # meta.json の更新時刻。他のパソコンでの変更を見つけるのに使う
+        self.setlists_mtime = None
+        self.syncing = set()    # ステムがまだ同期されていない曲
+
+    def _open(self):
+        """ライブラリの場所を使えるか確かめる。使えなければ、説明を unavailable に入れて False を返す。"""
+        try:
+            # 設定で選んだ場所は、上のフォルダがなければ作らない（外したディスクや、起動前の同期フォルダの場所に別のものを作らない）
+            chosen = load_settings().get("library") == str(LIBRARY)
+            LIBRARY.mkdir(parents=not chosen, exist_ok=True)
+            self.unavailable = None
+        except OSError:
+            self.unavailable = (f"ライブラリの場所（{LIBRARY}）を使えません。外付けディスクや同期フォルダなら、"
+                                "つながっているか確かめてください。つながると、自動で読み込みます。")
+        return self.unavailable is None
+
+    def _check_available(self):
+        if not LIBRARY.is_dir() and not self._open():
+            raise ValueError(self.unavailable)
 
     # ---- 参照 ----
     def list(self):
@@ -264,12 +306,14 @@ class Library:
     def settings(self):
         """設定画面に出す内容。"""
         return {"library": str(LIBRARY), "default": str(DEFAULT_LIBRARY), "clouds": cloud_folders(),
-                "device": DEVICE, "device_name": DEVICE_NAME, "songs": len(self.songs),
+                "unavailable": self.unavailable, "device": DEVICE, "device_name": DEVICE_NAME, "songs": len(self.songs),
                 "fixed": bool(os.environ.get("STEM_PLAYER_LIBRARY"))}
 
     def list_setlists(self):
         with self.lock:
-            return [dict(s, songs=list(s["songs"])) for s in self.setlists]
+            self._refresh_setlists()
+            # 手元にない曲（同期の途中など）は、保存した内容には残したまま、画面には出さない
+            return [dict(s, songs=[i for i in s["songs"] if i in self.songs]) for s in self.setlists]
 
     def stem_path(self, song_id, stem):
         with self.lock:
@@ -486,6 +530,7 @@ class Library:
         name = Path(filename).name
         if Path(name).suffix.lower() in DRM_SUFFIXES:  # 受け取る前に断る
             raise ValueError(DRM_MESSAGE)
+        self._check_available()
         song_id = uuid.uuid4().hex[:12]
         folder = LIBRARY / song_id
         folder.mkdir()
@@ -628,6 +673,7 @@ class Library:
     # ---- セットリスト ----
     def create_setlist(self, name):
         with self.lock:
+            self._check_setlists()
             setlist = {"id": uuid.uuid4().hex[:12], "name": self._setlist_name(name), "songs": []}
             self.setlists.append(setlist)
             self._save_setlists()
@@ -636,6 +682,7 @@ class Library:
     def update_setlist(self, setlist_id, name=None, songs=None):
         """名前か、入っている曲（並び順のとおり）を変える。"""
         with self.lock:
+            self._check_setlists()
             setlist = next((s for s in self.setlists if s["id"] == setlist_id), None)
             if not setlist:
                 return False
@@ -643,24 +690,43 @@ class Library:
             if name is not None:
                 name = self._setlist_name(name)
             if songs is not None and (not isinstance(songs, list) or len(set(songs)) != len(songs)
-                                      or any(i not in self.songs for i in songs)):
+                                      or any(i not in self.songs and i not in setlist["songs"] for i in songs)):
                 raise ValueError("曲の指定が正しくありません")
             if name is not None:
                 setlist["name"] = name
             if songs is not None:
-                setlist["songs"] = list(songs)
+                setlist["songs"] = self._keep_hidden(setlist["songs"], songs)
             self._save_setlists()
         return True
 
     def delete_setlist(self, setlist_id):
         """セットリストを消す。中の曲は消さない。"""
         with self.lock:
+            self._check_setlists()
             kept = [s for s in self.setlists if s["id"] != setlist_id]
             if len(kept) == len(self.setlists):
                 return False
             self.setlists = kept
             self._save_setlists()
         return True
+
+    def _keep_hidden(self, old, new):
+        """画面から届いた並び new に、画面に出していない曲（まだ同期されていない曲）を、元の並び old の位置のまま残す。"""
+        merged = list(new)
+        for k, song_id in enumerate(old):
+            if song_id in self.songs or song_id in merged:
+                continue
+            before = next((i for i in reversed(old[:k]) if i in merged), None)
+            merged.insert(merged.index(before) + 1 if before else 0, song_id)
+        return merged
+
+    def _check_setlists(self):
+        """変える前に、最新の内容を読み直す。読めないときは、上書きして消さないよう断る。"""
+        self._check_available()
+        self._refresh_setlists()
+        if self.setlists_unreadable:
+            raise ValueError("セットリストのファイル（setlists.json）を読めないため、変更できません。"
+                             "同期の途中なら、終わってからもう一度試してください")
 
     def _setlist_name(self, name):
         name = str(name or "").strip()
@@ -680,10 +746,12 @@ class Library:
         with self.lock:
             if not self.songs.pop(song_id, None):
                 return False
-            for setlist in self.setlists:  # セットリストからも外す
-                if song_id in setlist["songs"]:
-                    setlist["songs"].remove(song_id)
-                    self._save_setlists()
+            self._refresh_setlists()
+            listed = [s for s in self.setlists if song_id in s["songs"]]  # セットリストからも外す
+            for setlist in listed:
+                setlist["songs"].remove(song_id)
+            if listed and not self.setlists_unreadable:
+                self._save_setlists()
             if self.running_id == song_id and self.process:
                 self.process.terminate()
         folder = LIBRARY / song_id
@@ -714,10 +782,22 @@ class Library:
         try:
             self.setlists_mtime = path.stat().st_mtime
             setlists = json.loads(path.read_text(encoding="utf-8"))
-            self.setlists = [{"id": str(s["id"]), "name": str(s["name"]),
-                              "songs": [i for i in s["songs"] if i in self.songs]} for s in setlists]
+            self.setlists = [{"id": str(s["id"]), "name": str(s["name"]), "songs": list(s["songs"])} for s in setlists]
+            self.setlists_unreadable = False
+        except FileNotFoundError:
+            self.setlists, self.setlists_mtime, self.setlists_unreadable = [], None, False
         except (OSError, ValueError, KeyError, TypeError):
-            self.setlists = []
+            # 同期の途中などで読めない。「0件」とはみなさず、前の内容を保って、次の機会に読み直す
+            self.setlists_mtime, self.setlists_unreadable = None, True
+
+    def _refresh_setlists(self):
+        """ほかのパソコンで変わっていれば読み直す。"""
+        try:
+            changed = (LIBRARY / "setlists.json").stat().st_mtime != self.setlists_mtime
+        except OSError:
+            changed = bool(self.setlists) or self.setlists_unreadable
+        if changed:
+            self._load_setlists()
 
     def _read_meta(self, meta):
         try:
@@ -765,6 +845,8 @@ class Library:
             return
         with self.lock:
             self.scanned = time.monotonic()
+            if not LIBRARY.is_dir() or self.unavailable:
+                self._open()  # 使えなければ、曲は下で一覧から外れる。つなぎ直したら読み込む
             seen = set()
             for meta in LIBRARY.glob("*/meta.json"):
                 song_id = meta.parent.name
@@ -783,12 +865,7 @@ class Library:
             for song_id in [i for i in self.songs if i not in seen and not self._busy(i)]:
                 del self.songs[song_id]  # ほかのパソコンで削除された
                 self.mtimes.pop(song_id, None)
-            try:
-                setlists_changed = (LIBRARY / "setlists.json").stat().st_mtime != self.setlists_mtime
-            except OSError:
-                setlists_changed = bool(self.setlists)
-            if setlists_changed:
-                self._load_setlists()
+            self._refresh_setlists()
             self._check_synced()
 
     def _check_synced(self):
@@ -811,33 +888,49 @@ class Library:
             if source.resolve() in target.resolve().parents:
                 raise ValueError("今のライブラリの中のフォルダは選べません")
             target.mkdir(parents=True, exist_ok=True)
-            moved = []
+            moved, kept = [], 0
             if move:
-                try:
-                    for song_id in list(self.songs):
-                        if (source / song_id).is_dir() and not (target / song_id).exists():
-                            shutil.move(str(source / song_id), str(target / song_id))
-                            moved.append(song_id)
-                except OSError:
-                    # 途中で失敗したら（容量不足など）、移した曲を元に戻し、場所も変えない
-                    for song_id in moved:
-                        shutil.move(str(target / song_id), str(source / song_id))
-                    raise
-                # セットリストは、新しい場所にあるものに、まだないものを足す
+                # セットリストは、新しい場所にあるものに、まだないものを足す。読めなければ、曲を移す前にやめる
+                self._check_setlists()
                 try:
                     there = json.loads((target / "setlists.json").read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    there = []
-                ids = {s.get("id") for s in there if isinstance(s, dict)}
+                    ids = {s["id"] for s in there}
+                except FileNotFoundError:
+                    there, ids = [], set()
+                except (OSError, ValueError, KeyError, TypeError):
+                    raise ValueError("移動先のセットリスト（setlists.json）を読めません。同期の途中なら、終わってからもう一度試してください")
                 merged = there + [s for s in self.setlists if s["id"] not in ids]
-                self._write(target / "setlists.json", merged)
-                (source / "setlists.json").unlink(missing_ok=True)
-            save_settings(library=str(target))
+            try:
+                if move:
+                    for song_id in list(self.songs):
+                        if (target / song_id).exists():
+                            kept += 1
+                        elif (source / song_id).is_dir():
+                            move_folder(source / song_id, target / song_id)
+                            moved.append(song_id)
+                    self._write(target / "setlists.json", merged)
+                save_settings(library=str(target))
+            except OSError as e:
+                # 途中で失敗したら（容量不足など）、移した曲を元に戻し、場所も変えない
+                left = 0
+                for song_id in moved:
+                    try:
+                        move_folder(target / song_id, source / song_id)
+                    except OSError:
+                        left += 1
+                if left:
+                    raise OSError(f"{e}（{left}曲は元に戻せず、{target} にあります）") from e
+                raise
+            if move:
+                try:
+                    (source / "setlists.json").unlink(missing_ok=True)
+                except OSError:
+                    pass  # 新しい場所に写してあるので、残っていてもよい
             LIBRARY = target
-            self.songs, self.setlists, self.mtimes, self.syncing = {}, [], {}, set()
-            self.setlists_mtime = None
+            self.unavailable = None
+            self._reset()
             self._load()
-        return {"library": str(target), "moved": len(moved)}
+        return {"library": str(target), "moved": len(moved), "kept": kept}
 
     def _enqueue(self, song_id, job):
         """このパソコンの順番待ちに入れる。ほかのパソコンが同じ曲を重ねて処理しないよう、処理するパソコンを記録する。"""
@@ -864,7 +957,14 @@ class Library:
     def _write(self, path, data):
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        for wait in (0.05, 0.1, 0.2, 0.4, None):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError:  # Windowsでは、同期アプリなどが開いている間は置き換えられない
+                if wait is None:
+                    raise
+                time.sleep(wait)
 
     def _chord_edits(self, song_id):
         """手で直したコード。{ 拍の番号: コード }"""
@@ -874,47 +974,76 @@ class Library:
     def _worker(self):
         while True:
             song_id, job = self.pending.get()
-            with self.lock:
-                self.queued.discard(song_id)
-                song = self.songs.get(song_id)
-                if not song:
-                    continue
-                self.running_id = song_id
-                if job == "separate":
-                    song["status"] = "processing"
-            folder = LIBRARY / song_id
-            if job == "beats":
-                self._run_analysis(song, "beats", folder / "stems")
-                self.analyze_chords(song_id)
-                continue
-            if job == "chords":
-                self._run_analysis(song, "chords", folder / "stems", folder / "beats.json")
-                continue
-            if job == "lyrics":
-                self._run_with_progress(song, "lyrics", folder / "stems" / "vocals.flac")
-                continue
-            if job in TABS.values():
-                instrument = next(i for i, k in TABS.items() if k == job)
-                tuning_name, capo = self.tab_setting(song["id"], instrument)
-                self._run_with_progress(song, job, folder / "stems" / f"{instrument}.flac", "tab", instrument,
-                                        tuning_name, str(capo))
-                continue
-            error, stems = None, []
             try:
-                stems = self._separate(song)
-            except Exception as e:
-                error = str(e)
-            with self.lock:
-                self.process = self.running_id = None
-                if song_id not in self.songs:  # 処理中に削除された
-                    continue
-                if error:
-                    song.update(status="error", error=error)
+                self._run_job(song_id, job)
+            except Exception as e:  # 保存できないなど。ここで止まると、後の処理がすべて進まなくなる
+                self._job_failed(song_id, job, e)
+
+    def _run_job(self, song_id, job):
+        with self.lock:
+            self.queued.discard(song_id)
+            song = self.songs.get(song_id)
+            if not song:
+                return
+            self.running_id = song_id
+            if job == "separate":
+                song["status"] = "processing"
+        folder = LIBRARY / song_id
+        if job == "beats":
+            self._run_analysis(song, "beats", folder / "stems")
+            self.analyze_chords(song_id)
+            return
+        if job == "chords":
+            self._run_analysis(song, "chords", folder / "stems", folder / "beats.json")
+            return
+        if job == "lyrics":
+            self._run_with_progress(song, "lyrics", folder / "stems" / "vocals.flac")
+            return
+        if job in TABS.values():
+            instrument = next(i for i, k in TABS.items() if k == job)
+            tuning_name, capo = self.tab_setting(song["id"], instrument)
+            self._run_with_progress(song, job, folder / "stems" / f"{instrument}.flac", "tab", instrument,
+                                    tuning_name, str(capo))
+            return
+        error, stems = None, []
+        try:
+            stems = self._separate(song)
+        except Exception as e:
+            error = str(e)
+        with self.lock:
+            self.process = self.running_id = None
+            if song_id not in self.songs:  # 処理中に削除された
+                return
+            if error:
+                song.update(status="error", error=error)
+            else:
+                song.update(status="done", progress=100, stems=stems)
+            self._save(song)
+        if not error:
+            self.analyze(song_id)
+
+    def _job_failed(self, song_id, job, error):
+        """処理の途中で思わぬ失敗をしたとき、終わっていないものを「失敗」にして、やり直せるようにする。"""
+        with self.lock:
+            self.process = self.running_id = None
+            song = self.songs.get(song_id)
+            if not song:
+                return
+            if job == "separate":
+                if song["status"] != "done":
+                    song.update(status="error", error=f"分割の結果を保存できませんでした: {error}")
                 else:
-                    song.update(status="done", progress=100, stems=stems)
+                    song["beats"] = "error"  # 分割はできた。続く解析を予約できなかった
+            elif job == "beats" and song["beats"] == "done":
+                song["chords"] = "error"  # 拍は解析できた。続くコードの解析を予約できなかった
+            elif song[job] != "done":
+                song[job] = "error"
+                if job not in ("beats", "chords"):
+                    song.update({f"{job}_progress": 0, f"{job}_error": str(error)})
+            try:
                 self._save(song)
-            if not error:
-                self.analyze(song_id)
+            except OSError:
+                pass  # 次に保存できたときに残る
 
     def _run_analysis(self, song, kind, *inputs):
         """{kind}.py を別プロセスで実行し、結果を {kind}.json に書き出させる。"""
@@ -973,12 +1102,14 @@ class Library:
         folder = LIBRARY / song["id"]
         # 作業ファイルは同期フォルダに置くと途中のものまで同期されるので、パソコンの一時フォルダに置く
         work = Path(tempfile.mkdtemp(prefix="stem-player-"))
-        source = work / "input.wav"
         try:
-            decode(folder / song["source"], source)
-        except Exception:
+            return self._separate_in(work, song, folder)
+        finally:
             shutil.rmtree(work, ignore_errors=True)
-            raise
+
+    def _separate_in(self, work, song, folder):
+        source = work / "input.wav"
+        decode(folder / song["source"], source)
         command = [
             "-m", "demucs", "-n", song["model"], "--flac",
             # 既定のrescaleはステムごとに音量を変え、元のバランスが崩れる
@@ -995,7 +1126,6 @@ class Library:
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         code, log = self._follow(process, song)
         if code != 0:
-            shutil.rmtree(work, ignore_errors=True)
             lines = [l for l in log if l.strip() and "%|" not in l]
             if any("Could not load file" in l for l in lines):
                 raise RuntimeError("音声として読み込めませんでした。対応形式のファイルか確認してください")
@@ -1003,7 +1133,6 @@ class Library:
         stems_dir = folder / "stems"
         shutil.rmtree(stems_dir, ignore_errors=True)
         shutil.move(str(work / song["model"]), str(stems_dir))
-        shutil.rmtree(work, ignore_errors=True)
         found = {p.stem for p in stems_dir.glob("*.flac")}
         if not found:
             raise RuntimeError("音声を読み込めませんでした。対応形式のファイルか確認してください")

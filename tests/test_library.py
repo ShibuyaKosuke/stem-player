@@ -119,8 +119,26 @@ class LibraryTest(unittest.TestCase):
         (self.library / "setlists.json").write_text(json.dumps(
             [{"id": "a", "name": "古い", "songs": ["song1", "gone"]}], ensure_ascii=False))
         self.assertEqual(separator.Library().list_setlists(), [{"id": "a", "name": "古い", "songs": ["song1"]}])
-        (self.library / "setlists.json").write_text("壊れたファイル")
-        self.assertEqual(separator.Library().list_setlists(), [])
+
+    def test_unreadable_setlists_are_not_overwritten(self):
+        setlist = self.lib.create_setlist("ライブ")
+        self.lib.update_setlist(setlist["id"], songs=["song0"])
+        path = self.library / "setlists.json"
+        good = path.read_text(encoding="utf-8")
+        path.write_text(good[:20], encoding="utf-8")  # 同期の途中
+        self.assertEqual(self.lib.list_setlists()[0]["songs"], ["song0"], "前の内容を出し続ける")
+        again = separator.Library()  # 読めないまま起動した
+        for lib in (self.lib, again):
+            for change in (lambda: lib.create_setlist("新しい"), lambda: lib.update_setlist(setlist["id"], name="x"),
+                           lambda: lib.delete_setlist(setlist["id"])):
+                with self.assertRaises(ValueError):
+                    change()
+        self.assertTrue(self.lib.delete("song1"), "曲は消せる")
+        self.assertEqual(path.read_text(encoding="utf-8"), good[:20], "上書きしない")
+        path.write_text(good, encoding="utf-8")  # 同期が終わった
+        self.assertEqual(again.list_setlists()[0]["songs"], ["song0"])
+        again.create_setlist("新しい")
+        self.assertEqual([s["name"] for s in again.list_setlists()], ["ライブ", "新しい"])
 
 
 if __name__ == "__main__":

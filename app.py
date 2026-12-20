@@ -68,6 +68,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/")
         if path == "/api/setlists":
             return self.reply(library.list_setlists())
+        if path == "/api/library":
+            return self.reply({"unavailable": library.unavailable})
         if path == "/api/settings":
             return self.reply({**library.settings(), "can_choose": window is not None})
         if len(parts) == 5 and parts[:2] == ["api", "songs"] and parts[3] == "stems":
