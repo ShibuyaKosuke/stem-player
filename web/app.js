@@ -66,7 +66,7 @@ const player = {
     if (this.playing && this.count) this.start(); // カウント中に移動したら、移動先に合わせて数え直す
     else this.send('seek', { at: this.position });
   },
-  setRate(rate) { this.rate = rate; this.send('rate', { rate }); },
+  setRate(rate) { this.rate = rate; this.send('rate', { rate }); mixerChanged(); },
   /** クリックを鳴らす拍を送る。切っているときや拍がわからないときは止める。 */
   sendMetronome() {
     const beats = this.metronome ? bars.list.flatMap(b => b.beats.map((at, i) => ({ at, number: i + 1 }))) : [];
@@ -76,6 +76,7 @@ const player = {
   setKey(key) {
     this.key = Math.max(-MAX_KEY, Math.min(MAX_KEY, key));
     this.send('pitch', { semitones: this.key });
+    mixerChanged();
   },
   setLoop(loop) {
     this.loop = loop;
@@ -84,6 +85,8 @@ const player = {
   },
   unload() {
     if (!this.tracks.length) return;
+    saveMixer(); // 動かした直後に曲を切り替えても残す
+    mixer.songId = null;
     this.playing = false;
     this.count = 0;
     this.send('load', { stems: [], onsets: new Uint8Array(0), length: 0 }); // メモリを解放する
@@ -97,8 +100,32 @@ const player = {
       return silent ? 0 : t.volume;
     });
     this.send('gains', { gains, pans: this.tracks.map(t => t.pan) });
+    mixerChanged();
   },
 };
+
+/* ---------- 曲ごとのミキサーの保存 ----------
+   速度・キーと、パートの音量・パン・ミュートを曲ごとに覚える。ソロは一時的に聴くためのものなので、保存しない。 */
+const mixer = { songId: null, saved: '', timer: 0, queue: Promise.resolve() }; // songId: 保存先の曲（読み込み中はnull）
+
+const mixerState = () => JSON.stringify({ rate: player.rate, key: player.key,
+  tracks: Object.fromEntries(player.tracks.map(({ stem, volume, pan, mute }) => [stem, { volume, pan, mute }])) });
+
+/** つまみを動かしている間は、止まるまで待ってから保存する。 */
+function mixerChanged() {
+  if (!mixer.songId) return;
+  clearTimeout(mixer.timer);
+  mixer.timer = setTimeout(saveMixer, 300);
+}
+
+function saveMixer() {
+  clearTimeout(mixer.timer);
+  const { songId } = mixer, body = songId && mixerState();
+  if (!songId || body === mixer.saved) return;
+  mixer.saved = body;
+  mixer.queue = mixer.queue.then(() => api(`/${songId}/mixer`, { method: 'POST', body, keepalive: true }))
+    .catch(() => { if (mixer.songId === songId) mixer.saved = ''; }); // 次に変えたときに、もう一度保存する
+}
 
 /** 打音などのアタックがある場所を256サンプルごとに印す。速度変更のつなぎ目を避けるのに使う。 */
 function findOnsets(stems, length) {
@@ -2057,8 +2084,11 @@ async function load(song) {
   const key = shown;
   say('ステムを読み込んでいます…');
   const stems = [];
+  let saved = null;
   try {
     player.node = (await engineReady).port;
+    await mixer.queue; // 同じ曲を開き直したとき、保存が終わってから読む
+    try { saved = (await api(`/${song.id}/mixer`)).mixer; } catch { /* 初期値で開く */ }
     for (const stem of song.stems) { // 1つずつ展開し、メモリの山を小さくする
       const res = await fetch(`/api/songs/${song.id}/stems/${stem}`);
       if (!res.ok) throw new Error('ステムのファイルが見つかりません');
@@ -2077,16 +2107,20 @@ async function load(song) {
   laneEvents.abort();
   laneEvents = new AbortController();
   player.tracks = song.stems.map((stem, i) => makeTrack(stem, { l: findPeaks(stems[i].l), r: findPeaks(stems[i].r) }, song.id));
+  for (const track of player.tracks) if (saved?.tracks[track.stem]) track.restore(saved.tracks[track.stem]);
   player.send('load', { stems, onsets: findOnsets(stems, length), length }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
   player.sendMetronome(); // 読み込むとエンジンの拍は消えるので送り直す
-  player.setRate(player.rate);
-  player.setKey(player.key);
+  player.setRate(saved?.rate ?? 1); // 前の曲の速度とキーは引き継がない
+  player.setKey(saved?.key ?? 0);
+  showTempo();
   showKey();
   $('lanes').replaceChildren($('playhead'), $('region'), makeRuler(), ...inStemOrder(player.tracks, song.stem_order).map(t => t.lane));
   sections.songId = null;
   syncSections();
   $('mixer').hidden = false;
   player.mix();
+  mixer.saved = mixerState();
+  mixer.songId = song.id; // ここから先の変更を保存する
   bars.songId = null;
   syncBars();
   chords.songId = null;
@@ -2209,7 +2243,7 @@ function makeTrack(stem, peaks, songId) {
     <button class="grip" aria-label="${label}を並べ替え（上下の矢印キーで移動）" title="ドラッグで並べ替え（↑↓ キーでも動かせます）"></button><strong>${label}</strong>
     <button class="toggle mute" aria-pressed="false" aria-label="${label}をミュート" title="ミュート">M</button>
     <button class="toggle solo" aria-pressed="false" aria-label="${label}をソロ" title="ソロ">S</button></div>
-    <input class="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="${label}の音量" title="音量">
+    <input class="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="${label}の音量" title="音量。ダブルクリックで元に戻す">
     <div class="pan"><input type="range" min="-1" max="1" step="0.05" value="0" aria-label="${label}のパン" title="パン（左右の位置）。ダブルクリックで中央に戻す">
     <button class="pan-value" title="クリックで中央に戻す">C</button></div></div>
     <div class="wave"><canvas></canvas></div>`;
@@ -2218,14 +2252,23 @@ function makeTrack(stem, peaks, songId) {
     const button = lane.querySelector('.' + kind);
     button.onclick = () => { track[kind] = !track[kind]; button.setAttribute('aria-pressed', track[kind]); player.mix(); };
   }
-  lane.querySelector('.volume').oninput = e => { track.volume = +e.target.value; player.mix(); };
+  const volume = lane.querySelector('.volume');
+  volume.oninput = () => { track.volume = +volume.value; player.mix(); };
+  volume.ondblclick = () => { volume.value = 1; volume.oninput(); };
   const pan = lane.querySelector('.pan input'), panValue = lane.querySelector('.pan-value');
-  const setPan = value => {
+  const showPan = value => {
     track.pan = value;
     pan.value = value;
     panValue.textContent = panLabel(value);
     pan.setAttribute('aria-valuetext', panValue.textContent);
-    player.mix();
+  };
+  const setPan = value => { showPan(value); player.mix(); };
+  /** 保存した設定に戻す（音への反映は、読み込みの最後にまとめて行う）。 */
+  track.restore = saved => {
+    volume.value = track.volume = saved.volume;
+    showPan(saved.pan);
+    track.mute = saved.mute;
+    lane.querySelector('.mute').setAttribute('aria-pressed', saved.mute);
   };
   pan.oninput = () => setPan(+pan.value);
   pan.ondblclick = panValue.onclick = () => setPan(0);
@@ -2461,6 +2504,7 @@ addEventListener('keyup', e => {
     && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog')) e.preventDefault();
 });
 
+addEventListener('pagehide', saveMixer);
 addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });
 addEventListener('drop', e => { e.preventDefault(); $('drop').hidden = true; addDropped(e.dataTransfer); });

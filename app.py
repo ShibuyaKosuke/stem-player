@@ -93,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "sections":
             if (data := library.sections(parts[2])) is not None:
                 return self.reply({"sections": data})
+        if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "mixer" and library.folder(parts[2]):
+            return self.reply({"mixer": library.mixer(parts[2])})
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "chords":
             if data := library.chords(parts[2]):
                 return self.reply(data)
@@ -198,6 +200,12 @@ class Handler(BaseHTTPRequestHandler):
                     if library.save_sections(song_id, self.read_json().get("sections")):
                         return self.reply({"ok": True})
                 except (AttributeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
+            if action == "mixer":
+                try:
+                    if library.save_mixer(song_id, self.read_json()):
+                        return self.reply({"ok": True})
+                except (ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action == "reset-lyrics" and library.reset_lyrics(song_id):
                 return self.reply({"ok": True})
