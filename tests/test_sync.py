@@ -276,6 +276,26 @@ class TwoComputersTest(Base):
         b.create_setlist("Bの")  # 読み直す間隔を待たずに変えても、Aの変更を消さない
         self.assertEqual([s["name"] for s in b.list_setlists()], ["Aの", "Bの"])
 
+    def test_reordered_setlist_with_the_same_time_and_size(self):
+        for song_id in ("a", "b"):
+            write_song(self.library, song_id)
+        lib = self.library_for("pc-a")
+        setlist = lib.create_setlist("ライブ")
+        lib.update_setlist(setlist["id"], songs=["a", "b"])
+        path = self.library / "setlists.json"
+        for read_first in (True, False):  # 読んだあとに変わったときと、保存した直後に変わったとき
+            lib.update_setlist(setlist["id"], songs=["a", "b"])
+            if read_first:
+                lib.list_setlists()
+            before = path.stat()
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data[0]["songs"].reverse()  # ほかのパソコンで並べ替えた
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(path.stat().st_size, before.st_size)
+            lib.update_setlist(setlist["id"], name="年末")  # 名前だけを変えても、並びを元に戻さない
+            self.assertEqual(lib.list_setlists()[0]["songs"], ["b", "a"])
+
     def test_does_not_take_over_another_computers_work(self):
         # Aが分割中の曲を、Bは中断扱いにせず、そのまま待つ
         write_song(self.library, "song1", status="processing", stems=[], worker="pc-a", worker_name="Aのパソコン")
