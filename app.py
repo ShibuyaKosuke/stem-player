@@ -185,6 +185,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply({"ok": True})
                 except (KeyError, TypeError, ValueError) as e:
                     return self.reply({"error": str(e)}, 400)
+            if action == "cancel":  # ちょうど終わったところなら、止めるものがないだけなので、エラーにはしない
+                return self.reply({"cancelled": library.cancel(song_id, parse_qs(url.query).get("job", [""])[0])})
             if action == "retry" and library.retry(song_id):
                 return self.reply({"ok": True})
             if action == "analyze" and library.analyze(song_id):

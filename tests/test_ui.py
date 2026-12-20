@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -356,6 +357,20 @@ class UiTest(unittest.TestCase):
         self.assertEqual([saved[0]["start"], saved[2]["start"]], [1.0, 9.0])
         self.assertTrue(3 <= saved[1]["start"] < 9)
         self.assertEqual(set(saved[1]), {"start", "end", "text"})
+
+    def test_cancel_transcription(self):
+        self.open_song()
+        self.page.wait_for_selector("#lyrics-all")
+        sleeper = lambda command, env=None, **options: subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **options)
+        with mock.patch.object(separator, "start", sleeper):
+            self.page.click("#lyrics-all")
+            self.page.click("#lyrics-redo")
+            self.page.wait_for_selector("#lyrics-stop")
+            self.assertTrue(self.page.is_hidden("#lyrics-all"))
+            self.page.click("#lyrics-stop")
+            self.page.wait_for_selector("#lyrics-all")
+        self.assertTrue(self.page.is_hidden("#lyrics-stop"))
+        self.assertEqual(self.js("lyrics.data.lines[0].text"), "一行目の歌詞", "前の歌詞に戻る")
 
     def test_mute_and_solo(self):
         self.open_song()
