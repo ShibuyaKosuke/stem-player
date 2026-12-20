@@ -1263,6 +1263,7 @@ function makeRuler() {
 }
 
 /* ---------- 曲リスト ---------- */
+let unavailable = null; // ライブラリの場所を使えないとき（外付けディスクを外したなど）の説明
 let songs = [], selected = null, shown = null, listed = null, notice = '';
 
 /* ---------- 曲の整理（検索・並べ替え・セットリスト） ---------- */
@@ -1429,7 +1430,8 @@ async function changeLibrary(path) {
     await refresh();
     await loadSetlists();
     await showLibraryPlace();
-    if (result.moved) alert(`${result.moved}曲を移しました。`);
+    const kept = result.kept ? `${result.kept}曲は、新しい場所に同じ曲があるため移していません（元の場所に残っています）。` : '';
+    if (result.moved || kept) alert([result.moved ? `${result.moved}曲を移しました。` : '', kept].filter(Boolean).join('\n'));
   } catch (e) { setText('settings-error', e.message); }
   $('settings-apply').disabled = false;
 }
@@ -1647,12 +1649,13 @@ function say(text, ...actions) {
 function render() {
   renderSongs();
   const song = songs.find(s => s.id === selected);
-  const key = notice || !song ? notice + '|' : `${song.id}:${song.status}:${song.progress}:${song.syncing}:${song.elsewhere}`;
+  const key = notice || !song ? `${notice}|${unavailable ?? ''}` : `${song.id}:${song.status}:${song.progress}:${song.syncing}:${song.elsewhere}`;
   if (key === shown) return;
   shown = key;
   player.unload();
   $('mixer').hidden = true;
   if (notice) say(notice);
+  else if (!song && unavailable) say(unavailable, ['設定を開く', openSettings]);
   else if (!song) say('曲を追加すると、楽器ごとに分割して再生できます。フォルダごとまとめて追加したり、ウィンドウにドロップして追加したりもできます。');
   else if (song.status === 'done' && song.syncing) say('この曲は、ほかのパソコンからの同期が終わるのを待っています。同期が終わると開けます。');
   else if (song.status === 'done') load(song);
@@ -1666,7 +1669,12 @@ function render() {
 }
 
 async function refresh() {
-  try { songs = await api(''); render(); syncBars(); syncChords(); syncLyrics(); syncTab(); syncSections(); syncSetlists(); } catch { /* 次回の更新で復帰する */ }
+  try {
+    const list = await api('');
+    unavailable = list.length ? null : (await api('/library', {}, '/api')).unavailable;
+    songs = list;
+    render(); syncBars(); syncChords(); syncLyrics(); syncTab(); syncSections(); syncSetlists();
+  } catch { /* 次回の更新で復帰する */ }
 }
 async function act(id, action) {
   try { await post(id, action); } catch (e) { alert(e.message); }

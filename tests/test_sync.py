@@ -54,6 +54,51 @@ class Base(unittest.TestCase):
         return separator.Library()
 
 
+    def other_disk(self):
+        """移動先が別のディスクにあるように見せる（名前の変更だけでは移せない）。"""
+        return mock.patch.object(separator.os, "rename", side_effect=OSError(18, "Cross-device link"))
+
+
+class UnavailableTest(Base):
+    def test_starts_without_the_disk_and_recovers(self):
+        disk = self.root / "disk"  # 外した外付けディスク
+        separator.LIBRARY = disk / "Stem Player"
+        separator.save_settings(library=str(separator.LIBRARY))
+        lib = self.library_for("pc-a")
+        self.assertEqual((lib.list(), lib.list_setlists()), ([], []))
+        self.assertIn(str(separator.LIBRARY), lib.settings()["unavailable"])
+        self.assertFalse(disk.exists(), "ディスクの場所に、別のフォルダを作らない")
+        with self.assertRaisesRegex(ValueError, "使えません"):
+            lib.create("曲.mp3", "htdemucs", None, 0)
+        with self.assertRaisesRegex(ValueError, "使えません"):
+            lib.create_setlist("ライブ")
+        write_song(separator.LIBRARY, "song1")  # つなぎ直した
+        lib.rescan(force=True)
+        self.assertEqual((len(lib.list()), lib.unavailable), (1, None))
+
+    def test_disk_removed_while_running(self):
+        separator.LIBRARY = self.root / "disk" / "Stem Player"
+        separator.save_settings(library=str(separator.LIBRARY))
+        write_song(separator.LIBRARY, "song1")
+        lib = self.library_for("pc-a")
+        lib.update_setlist(lib.create_setlist("ライブ")["id"], songs=["song1"])
+        (self.root / "disk").rename(self.root / "removed")
+        lib.rescan(force=True)
+        self.assertEqual(lib.list(), [])
+        self.assertIsNotNone(lib.unavailable)
+        (self.root / "removed").rename(self.root / "disk")
+        lib.rescan(force=True)
+        self.assertEqual((len(lib.list()), lib.list_setlists()[0]["songs"]), (1, ["song1"]))
+
+    def test_choose_another_place(self):
+        separator.LIBRARY = self.root / "disk" / "Stem Player"
+        separator.save_settings(library=str(separator.LIBRARY))
+        lib = self.library_for("pc-a")
+        lib.change_library(str(self.library), move=False)
+        self.assertIsNone(lib.unavailable)
+        self.assertTrue(lib.create_setlist("ライブ"))
+
+
 class SettingsTest(Base):
     def test_location(self):
         with mock.patch.dict(os.environ, {"STEM_PLAYER_LIBRARY": ""}):
@@ -90,7 +135,7 @@ class ChangeLibraryTest(Base):
         lib.update_setlist(setlist["id"], songs=["song1"])
         target = self.root / "Dropbox" / "Stem Player"
         result = lib.change_library(str(target), move=True)
-        self.assertEqual(result, {"library": str(target), "moved": 1})
+        self.assertEqual(result, {"library": str(target), "moved": 1, "kept": 0})
         self.assertEqual(separator.LIBRARY, target)
         self.assertTrue((target / "song1" / "meta.json").exists())
         self.assertFalse((self.library / "song1").exists())
@@ -125,20 +170,58 @@ class ChangeLibraryTest(Base):
             write_song(self.library, song_id)
         lib = self.library_for("pc-a")
         target = self.root / "Dropbox" / "Stem Player"
-        real_move, calls = separator.shutil.move, []
+        real_copy, calls = separator.shutil.copytree, []
 
-        def move(src, dst):  # 2曲目で容量が足りなくなったことにする
+        def copy(src, dst, *rest, **options):  # 2曲目のコピーの途中で、容量が足りなくなったことにする
+            if rest or options:  # copytree が中のフォルダのために自分を呼んだとき
+                return real_copy(src, dst, *rest, **options)
             calls.append(src)
             if len(calls) == 2:
+                dst.mkdir()
+                (dst / "meta.json").write_bytes((src / "meta.json").read_bytes())
                 raise OSError("容量が足りません")
-            return real_move(src, dst)
-        with mock.patch.object(separator.shutil, "move", side_effect=move):
+            return real_copy(src, dst)
+        with self.other_disk(), mock.patch.object(separator.shutil, "copytree", side_effect=copy):
             with self.assertRaises(OSError):
                 lib.change_library(str(target), move=True)
         self.assertEqual(separator.LIBRARY, self.library, "場所は変えない")
         self.assertEqual(sorted(p.name for p in self.library.iterdir() if p.is_dir()), ["song1", "song2", "song3"],
                          "移した曲も元に戻す")
         self.assertEqual(len(lib.list()), 3)
+        self.assertEqual(list(target.iterdir()), [], "途中のコピーを残さない")
+        with self.other_disk():  # やり直すと、全部移る
+            self.assertEqual(lib.change_library(str(target), move=True)["moved"], 3)
+        self.assertEqual([s["syncing"] for s in lib.list()], [False] * 3)
+        self.assertFalse((self.library / "song2").exists())
+
+    def test_songs_come_back_when_settings_cannot_be_saved(self):
+        write_song(self.library, "song1")
+        lib = self.library_for("pc-a")
+        lib.create_setlist("ライブ")
+        with mock.patch.object(separator, "save_settings", side_effect=OSError("保存できません")):
+            with self.assertRaises(OSError):
+                lib.change_library(str(self.root / "other"), move=True)
+        self.assertEqual((separator.LIBRARY, len(lib.list()), len(lib.list_setlists())), (self.library, 1, 1))
+        self.assertTrue((self.library / "song1" / "meta.json").exists())
+
+    def test_same_song_in_both_places_is_kept(self):
+        target = self.root / "other"
+        write_song(self.library, "song1", "こちら")
+        write_song(target, "song1", "あちら")
+        result = self.library_for("pc-a").change_library(str(target), move=True)
+        self.assertEqual((result["moved"], result["kept"]), (0, 1))
+        self.assertTrue((self.library / "song1" / "meta.json").exists(), "元の曲は消さない")
+
+    def test_unreadable_setlists_at_the_target(self):
+        target = self.root / "other"
+        target.mkdir()
+        (target / "setlists.json").write_text("[{", encoding="utf-8")
+        write_song(self.library, "song1")
+        lib = self.library_for("pc-a")
+        with self.assertRaises(ValueError):
+            lib.change_library(str(target), move=True)
+        self.assertEqual((target / "setlists.json").read_text(encoding="utf-8"), "[{", "上書きしない")
+        self.assertTrue((self.library / "song1").exists(), "曲を移す前に断る")
 
     def test_refuses(self):
         lib = self.library_for("pc-a")

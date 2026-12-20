@@ -257,6 +257,15 @@ class UiTest(unittest.TestCase):
         self.page.select_option("#setlist", "live")
         self.page.wait_for_function("document.querySelectorAll('[data-song]').length === 3")
 
+    def test_library_unavailable(self):
+        self.page.wait_for_selector("[data-song]")
+        with mock.patch.object(separator, "LIBRARY", self.tmp / "disk" / "library"), \
+                mock.patch.object(separator, "load_settings", lambda: {"library": str(separator.LIBRARY)}):
+            self.page.wait_for_function("document.querySelector('#message').textContent.includes('使えません')")
+            self.page.click("#message button")
+            self.page.wait_for_selector("#settings-dialog[open]")
+        self.page.wait_for_function("document.querySelectorAll('[data-song]').length === 3")  # つなぎ直した
+
     def song_menu(self, song_id, item):
         self.page.click(f"[data-tool=more][data-for={song_id}]")
         self.page.click(f"#song-menu {item}")
