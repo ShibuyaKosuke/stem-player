@@ -236,6 +236,12 @@ MAX_TAB_NOTES = 20000
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
 
 
+def file_stamp(path):
+    """ファイルが変わったかを見分ける値。更新時刻の刻みが粗いと（Windows など）、続けて変わったことを見落とすので、大きさも見る。"""
+    stat = path.stat()
+    return stat.st_mtime_ns, stat.st_size
+
+
 def move_folder(source, target):
     """曲のフォルダを移す。別のディスクへは、一時的な名前でコピーし、そろってから名前を変える
     （失敗したときに、途中までのコピーを「移動済みの曲」と間違えないように）。"""
@@ -276,7 +282,7 @@ class Library:
         self.setlists = []  # [{ id, name, songs: [曲のid（並び順）] }]。まだ同期されていない曲のidも入っている
         self.setlists_unreadable = False  # setlists.json はあるが読めない（同期の途中など）
         self.mtimes = {}        # meta.json の更新時刻。他のパソコンでの変更を見つけるのに使う
-        self.setlists_mtime = None
+        self.setlists_stamp = None
         self.syncing = set()    # ステムがまだ同期されていない曲
 
     def _open(self):
@@ -738,7 +744,7 @@ class Library:
         path = LIBRARY / "setlists.json"
         self._write(path, self.setlists)
         try:
-            self.setlists_mtime = path.stat().st_mtime
+            self.setlists_stamp = file_stamp(path)
         except OSError:
             pass
 
@@ -780,20 +786,20 @@ class Library:
     def _load_setlists(self):
         path = LIBRARY / "setlists.json"
         try:
-            self.setlists_mtime = path.stat().st_mtime
+            self.setlists_stamp = file_stamp(path)
             setlists = json.loads(path.read_text(encoding="utf-8"))
             self.setlists = [{"id": str(s["id"]), "name": str(s["name"]), "songs": list(s["songs"])} for s in setlists]
             self.setlists_unreadable = False
         except FileNotFoundError:
-            self.setlists, self.setlists_mtime, self.setlists_unreadable = [], None, False
+            self.setlists, self.setlists_stamp, self.setlists_unreadable = [], None, False
         except (OSError, ValueError, KeyError, TypeError):
             # 同期の途中などで読めない。「0件」とはみなさず、前の内容を保って、次の機会に読み直す
-            self.setlists_mtime, self.setlists_unreadable = None, True
+            self.setlists_stamp, self.setlists_unreadable = None, True
 
     def _refresh_setlists(self):
         """ほかのパソコンで変わっていれば読み直す。"""
         try:
-            changed = (LIBRARY / "setlists.json").stat().st_mtime != self.setlists_mtime
+            changed = file_stamp(LIBRARY / "setlists.json") != self.setlists_stamp
         except OSError:
             changed = bool(self.setlists) or self.setlists_unreadable
         if changed:
