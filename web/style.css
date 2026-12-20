@@ -134,6 +134,16 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #settings-error:empty { display:none; }
 #settings-dialog .actions { display:flex; gap:8px; }
 #settings-default { margin-right:auto; }
+#share-dialog { width:min(440px, 92vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
+#share-dialog::backdrop { background:#0009; }
+#share-dialog .body { display:grid; gap:12px; padding:18px 20px; }
+#share-dialog h2 { font-size:15px; margin:0; }
+#share-dialog p { margin:0; color:var(--dim); line-height:1.6; }
+#share-dialog .hint { font-size:12px; }
+#share-dialog .actions { display:flex; justify-content:flex-end; }
+#share-code { justify-self:center; width:240px; height:240px; background:#fff; border-radius:8px; }
+#share-code svg { display:block; width:100%; height:100%; }
+#settings-dialog .update[hidden] { display:none; }
 #settings-dialog .update { display:grid; gap:8px; padding-top:14px; border-top:1px solid var(--line); }
 #sections-dialog { width:min(560px, 92vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
 #sections-dialog::backdrop { background:#0009; }

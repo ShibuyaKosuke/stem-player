@@ -16,6 +16,7 @@ dependencies = [
     "pywebview>=5.3",
     "faster-whisper==1.2.1",
     "send2trash>=1.8",  # 削除した曲をゴミ箱（Windowsではごみ箱）に入れる
+    "segno>=1.6",
 ]
 
 [tool.uv]

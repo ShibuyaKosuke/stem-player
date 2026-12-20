@@ -1445,6 +1445,40 @@ async function showLibraryPlace() {
   $('library-name').title = settingsInfo.library;
 }
 
+/* ---------- スマホ・タブレットに送る ----------
+   画面を開いている間だけ、share.py が LAN にサーバーを出す。開いている間は確認を続けて、閉じたことを伝える。 */
+let shareTimer = 0;
+
+async function openShare() {
+  $('settings-dialog').close();
+  $('share-code').replaceChildren();
+  setText('share-status', '準備しています…');
+  $('share-dialog').showModal();
+  try {
+    const { svg } = await api('/start', { method: 'POST' }, '/api/share');
+    if (!$('share-dialog').open) { stopShare(); return; } // 準備の間に閉じた
+    $('share-code').innerHTML = svg;
+    setText('share-status', '読み取りを待っています…');
+    shareTimer = setInterval(syncShare, 2000);
+  } catch (e) { setText('share-status', e.message); }
+}
+
+async function syncShare() {
+  try {
+    const { active, sent } = await api('', {}, '/api/share');
+    if (!$('share-dialog').open) return;
+    if (!active) { $('share-code').replaceChildren(); clearInterval(shareTimer); }
+    setText('share-status', !active ? 'しばらく使われなかったので、終わりました。送るときは開き直してください。'
+      : sent.length ? `${sent.length}曲を送りました（${sent.at(-1)}）` : '読み取りを待っています…');
+  } catch { /* 次の確認で */ }
+}
+
+function stopShare() {
+  clearInterval(shareTimer);
+  $('share-code').replaceChildren();
+  api('/stop', { method: 'POST' }, '/api/share').catch(() => { /* 確認が届かなくなれば、自動で閉じる */ });
+}
+
 /* ---------- 新しい版のお知らせ ----------
    確かめるのは updates.py（自動では1日1回まで）。演奏の邪魔をしないよう、自動のお知らせは左下に出すだけにする。 */
 let update = null; // { current, latest, enabled, available, notify }
@@ -1486,6 +1520,7 @@ async function openSettings() {
   $('settings-fixed').hidden = !info.fixed;
   $('settings-choices').hidden = $('settings-apply').hidden = $('settings-default').hidden = info.fixed;
   $('settings-choose').hidden = !info.can_choose;
+  $('settings-share').hidden = !info.share; // 試験中。設定ファイルで有効にしたときだけ出す
   $('settings-path').value = '';
   const pick = path => {
     $('settings-path').value = path;
@@ -2525,6 +2560,9 @@ $('settings-update').onchange = async () => {
   syncUpdate();
 };
 $('settings-cancel').onclick = () => $('settings-dialog').close();
+$('share-open').onclick = openShare;
+$('share-close').onclick = () => $('share-dialog').close();
+$('share-dialog').addEventListener('close', stopShare); // Esc で閉じたときも
 $('settings-apply').onclick = () => changeLibrary($('settings-path').value);
 $('settings-default').onclick = () => changeLibrary(settingsInfo.default);
 $('rename').onclick = fromSongMenu(renameSong);

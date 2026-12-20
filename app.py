@@ -20,6 +20,7 @@ if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが�
 
 import updates  # noqa: E402
 from separator import EXPORT_FORMATS, Library, encode  # noqa: E402
+from share import Share, enabled as share_enabled  # noqa: E402
 from updates import version  # noqa: E402
 
 MAX_EXPORT = 2 << 30  # 書き出す WAV の上限（2GB。44.1kHz・16bit・ステレオで3時間ほど）
@@ -33,6 +34,7 @@ PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/render.js": ("render.js", "text/javascript"),
          "/style.css": ("style.css", "text/css")}
 library = Library()
+share = Share(lambda: library)  # スマホ・タブレットに曲を渡す、LAN のサーバー（画面を開いている間だけ）
 chosen_folder = None  # 曲をまとめて追加するために、画面で選んだフォルダ。この中のファイルだけを、場所の指定で追加できる
 menu = None  # メニューバー（Mac は macmenu、Windows は winmenu モジュール。ほかの OS と --serve のときはなし）
 window = None  # ネイティブのウィンドウ（--serve のときはなし）。フォルダを選ぶ画面に使う
@@ -74,10 +76,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(library.list_setlists())
         if path == "/api/update":
             return self.reply(updates.status())
+        if path == "/api/share":
+            return self.reply(share.status())
         if path == "/api/library":
             return self.reply({"unavailable": library.unavailable})
         if path == "/api/settings":
-            return self.reply({**library.settings(), "can_choose": window is not None})
+            return self.reply({**library.settings(), "can_choose": window is not None, "share": share_enabled()})
         if len(parts) == 5 and parts[:2] == ["api", "songs"] and parts[3] == "stems":
             file = library.stem_path(parts[2], parts[4])
             if file and file.exists():
@@ -150,6 +154,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"error": str(e)}, 400)
         if url.path.startswith("/api/update/"):
             return self.update_action(url.path.removeprefix("/api/update/"))
+        if url.path == "/api/share/start":
+            try:
+                return self.reply(share.start())
+            except (OSError, ValueError) as e:
+                return self.reply({"error": str(e)}, 400)
+        if url.path == "/api/share/stop":
+            share.stop()
+            return self.reply({"ok": True})
         if url.path == "/api/folder/choose":
             return self.choose_song_folder()
         if url.path == "/api/folder/add":
@@ -495,6 +507,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        share.stop()
         library.shutdown()
 
 
