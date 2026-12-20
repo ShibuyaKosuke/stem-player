@@ -414,7 +414,7 @@ const lyricIndex = t => lyrics.data ? lyrics.data.lines.findLastIndex(l => l.sta
 async function syncLyrics() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
-  if (lyrics.songId !== song.id) { lyrics.songId = song.id; lyrics.data = null; lyrics.shown = null; lyrics.draft = null; $('lyrics-dialog').close(); }
+  if (lyrics.songId !== song.id) { lyrics.songId = song.id; lyrics.data = null; lyrics.shown = null; lyrics.draft = null; $('paste-dialog').close(); $('lyrics-dialog').close(); }
   if (song.lyrics !== 'done') lyrics.data = null;
   const state = song.lyrics;
   $('transcribe').hidden = state != null || !song.stems.includes('vocals');
@@ -457,6 +457,7 @@ function editLyrics(focus = null) {
   lyrics.draft = lyrics.data.lines.map(l => ({ ...l }));
   lyrics.editing = { songId: lyrics.songId };
   setText('lyrics-error', '');
+  setText('lyrics-fit', '');
   $('lyrics-revert').hidden = !lyrics.data.edited;
   $('lyrics-dialog').classList.add('is-editing');
   if (!$('lyrics-dialog').open) $('lyrics-dialog').showModal();
@@ -473,7 +474,9 @@ function renderLyricsEditor(focus = null) {
       <input type="text" aria-label="${k + 1}行目の歌詞" spellcheck="false">
       <button class="remove" title="この行を消す" aria-label="${k + 1}行目を消す">×</button>`;
     const [time, set, input, remove] = li.children;
-    time.textContent = clockTenth(line.start);
+    time.textContent = (line.guess ? '約' : '') + clockTenth(line.start);
+    time.classList.toggle('guess', !!line.guess);
+    if (line.guess) time.title = '前後の行から推定した時刻です。クリックするとその位置から聞けます';
     time.onclick = () => player.seek(line.start);
     input.value = line.text;
     input.oninput = () => { line.text = input.value; };
@@ -484,6 +487,7 @@ function renderLyricsEditor(focus = null) {
     };
     set.onclick = () => {
       line.start = Math.round(player.position * 100) / 100;
+      delete line.guess;
       if (line.end < line.start + 0.5) line.end = line.start + 2;
       sortDraft(line);
     };
@@ -495,6 +499,31 @@ function renderLyricsEditor(focus = null) {
     input?.focus();
     input?.scrollIntoView({ block: 'center' });
   }
+}
+
+/** 歌詞を貼り付ける画面を開く。結果は下書きに入れ、保存するまで元の歌詞は変えない。 */
+function openPaste() {
+  if (!lyrics.draft) editLyrics();
+  $('paste-text').value = '';
+  setText('paste-error', '');
+  $('paste-dialog').showModal();
+  $('paste-text').focus();
+}
+
+function applyPaste() {
+  if (!lyrics.draft) return;
+  let result;
+  try { result = fitLyrics($('paste-text').value, lyrics.draft, player.duration); } catch (e) { setText('paste-error', e.message); return; }
+  const { lines, matched } = result, guessed = lines.filter(l => l.guess).length;
+  if (!lines.length) {
+    setText('paste-error', $('paste-text').value.trim() ? '今の歌詞と合う行が見つかりません。この曲の歌詞か確かめてください。' : '歌詞を貼り付けてください。');
+    return;
+  }
+  lyrics.draft = lines;
+  $('paste-dialog').close();
+  renderLyricsEditor(0);
+  setText('lyrics-fit', guessed ? `${lines.length}行のうち${matched}行の時刻を合わせました。「約」の付いた${guessed}行は推定なので、聞いて確かめてください。`
+    : `${lines.length}行の時刻を合わせました。`);
 }
 
 /** 始まりを変えた行を、時刻の順に並べ直して表示し直す。 */
@@ -2424,6 +2453,9 @@ $('lyrics-retry').onclick = transcribe;
 $('lyrics-redo').onclick = () => { $('lyrics-dialog').close(); transcribe(); };
 $('lyrics-edit').onclick = () => editLyrics();
 $('lyrics-add').onclick = addLyricLine;
+$('lyrics-paste').onclick = $('lyrics-paste-again').onclick = openPaste;
+$('paste-form').onsubmit = e => { e.preventDefault(); applyPaste(); };
+$('paste-cancel').onclick = () => $('paste-dialog').close();
 $('lyrics-save').onclick = saveLyrics;
 $('lyrics-revert').onclick = revertLyrics;
 $('lyrics-cancel').onclick = () => { if (leaveLyricsEditor()) $('lyrics-dialog').close(); };
@@ -2521,7 +2553,7 @@ $('folder').onchange = e => {
 };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
-  if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
+  if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
@@ -2541,7 +2573,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => {
   if (e.code === 'Space' && stage.open && e.target.tagName === 'BUTTON') return e.preventDefault(); // ステージでは、スペースは再生・停止だけ
   if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open
-    && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog')) e.preventDefault();
+    && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog')) e.preventDefault();
 });
 
 addEventListener('pagehide', saveMixer);
