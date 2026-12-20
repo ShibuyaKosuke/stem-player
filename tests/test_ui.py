@@ -329,6 +329,34 @@ class UiTest(unittest.TestCase):
         current = self.js("document.querySelector('#chord-lines [aria-current=true]')?.textContent")
         self.assertEqual(current, "Am", "3小節目（4〜6秒）は Am")
 
+    def test_paste_lyrics(self):
+        self.open_song()
+        self.page.wait_for_selector("#lyrics-all")
+        self.page.click("#lyrics-all")
+        self.page.click("#lyrics-paste")
+        self.page.fill("#paste-text", "まったく関係のない文章")
+        self.page.click("#paste-form .primary")
+        self.assertIn("見つかりません", self.text("#paste-error"))
+        self.page.fill("#paste-text", "[サビ]\n一行目のうた\n\nあいだに抜けていた行\n三行目は、間奏のあと！")
+        self.page.press("#paste-text", "End")
+        self.page.keyboard.press("Space")
+        self.assertFalse(self.js("player.playing"), "スペースは文字として入る")
+        self.assertTrue(self.page.input_value("#paste-text").endswith(" "))
+        self.page.click("#paste-form .primary")
+        self.page.wait_for_selector("#paste-dialog", state="hidden")
+        self.assertIn("3行のうち2行", self.text("#lyrics-fit"))
+        self.assertEqual(self.js("[...document.querySelectorAll('#lyrics-editor input')].map(i => i.value)"),
+                         ["一行目のうた", "あいだに抜けていた行", "三行目は、間奏のあと！"])
+        self.assertEqual(self.page.locator("#lyrics-editor .time.guess").count(), 1)
+        edits = separator.LIBRARY / SONG / "lyrics_edits.json"
+        self.assertFalse(edits.exists(), "保存するまで変えない")
+        self.page.click("#lyrics-save")
+        self.page.wait_for_function("lyrics.data.edited")
+        saved = json.loads(edits.read_text(encoding="utf-8"))
+        self.assertEqual([saved[0]["start"], saved[2]["start"]], [1.0, 9.0])
+        self.assertTrue(3 <= saved[1]["start"] < 9)
+        self.assertEqual(set(saved[1]), {"start", "end", "text"})
+
     def test_mute_and_solo(self):
         self.open_song()
         self.page.locator(".lane .mute").nth(0).click()
