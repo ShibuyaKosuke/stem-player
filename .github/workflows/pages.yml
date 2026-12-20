@@ -2,6 +2,7 @@ name: 紹介ページ
 
 # site/ の紹介ページを GitHub Pages に公開する（https://shibuyakosuke.github.io/stem-player/）。
 # 画像は site/make_images.py で作ってコミットしておく（ここでは作らない）。
+# リリースのあとにも、版の表示を新しくするために release.yml から動かす。
 on:
   push:
     branches: [main]
@@ -34,6 +35,12 @@ jobs:
           mkdir _site
           cp site/index.html site/style.css _site/
           cp -R site/images _site/
+      - name: ダウンロードボタンに、最新のリリースの版と日時を入れる（取れなければ公開せず、今のページのままにする）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt | python3 site/fill_release.py _site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

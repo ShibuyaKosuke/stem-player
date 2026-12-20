@@ -137,6 +137,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write  # リリースを作るのに必要
+      actions: write   # 紹介ページを公開し直すのに必要
     env:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -158,3 +159,5 @@ jobs:
           含まれるソフトウェアとライセンスは、Mac は .dmg の中の「ライセンス.txt」、Windows は入れたフォルダの「THIRD_PARTY_NOTICES.txt」にあります。
           N
           gh release create "v$VERSION" dist/Stem-Player-mac-arm64.dmg dist/Stem-Player-windows-x64-setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Stem Player $VERSION" --notes-file notes.md --generate-notes
+      - name: 紹介ページを公開し直す（ダウンロードボタンの版と日時を新しくする）
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main || echo "::warning::紹介ページを公開し直せませんでした。Actions の「紹介ページ」を手で実行してください"

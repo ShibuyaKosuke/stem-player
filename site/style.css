@@ -45,12 +45,13 @@ h2, h3, .lead, .feature p, .facts dd { word-break: auto-phrase; }
 .lead { max-width: 33em; margin: 28px 0 0; color: #c9ced4; font-size: clamp(16px, 1.7vw, 19px); }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 32px 0 0; }
 .button {
-  display: inline-block; padding: 12px 22px; border-radius: 8px; border: 1px solid #3a414a;
+  display: inline-flex; flex-direction: column; justify-content: center; padding: 12px 22px; border-radius: 8px; border: 1px solid #3a414a;
   color: var(--console-text); text-decoration: none; font-weight: 700; font-size: 16px; line-height: 1.4;
 }
 .button:hover { background: #262b31; text-decoration: none; }
 .button.primary { background: var(--amber); border-color: var(--amber); color: #2a1f05; }
 .button.primary:hover { background: #ffca63; }
+.button small { margin-top: 4px; font-weight: 400; font-size: 12.5px; }
 .split { width: 100%; max-width: 1180px; margin: clamp(48px, 7vw, 88px) auto 0; }
 
 /* ---- 画面写真（先頭の下に重ねる） ---- */

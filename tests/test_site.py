@@ -1,0 +1,30 @@
+"""紹介ページ（site/）のテスト。"""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "site"))
+import fill_release  # noqa: E402
+
+
+class ReleaseLabelTest(unittest.TestCase):
+    def test_every_download_button(self):
+        html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+        filled = fill_release.fill(html, {"tagName": "v0.2.10", "publishedAt": "2026-12-31T15:05:00Z"})
+        buttons = re.findall(r'<a class="button primary" href="[^"]*/releases/latest/download/[^"]*">(.*?)</a>', filled)
+        self.assertEqual(len(buttons), 4)
+        for button in buttons:
+            self.assertIn("バージョン 0.2.10", button)
+            self.assertIn("2027年1月1日 00:05 更新", button, "日本時間にする")
+        self.assertNotIn(fill_release.PLACE, filled)
+
+    def test_rejects(self):
+        for html, tag in (("<p></p>", "v0.2.5"), (fill_release.PLACE, "v1<script>"), (fill_release.PLACE, "0.2.5")):
+            with self.subTest(html=html, tag=tag), self.assertRaises(ValueError):
+                fill_release.fill(html, {"tagName": tag, "publishedAt": "2026-12-20T06:26:13Z"})
+
+
+if __name__ == "__main__":
+    unittest.main()
