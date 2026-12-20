@@ -1293,12 +1293,27 @@ function visibleSongs() {
   return list;
 }
 
+let setlistLoads = 0; // 操作のあとの読み直しの回数。その前に始めた定期の読み直しの、古い結果を捨てるのに使う
 async function loadSetlists() {
-  try {
-    library.setlists = await api('/setlists', {}, '/api');
-    if (library.setlist && !currentSetlist()) library.setlist = '';
-  } catch { /* 次の操作で読み直す */ }
+  setlistLoads++;
+  try { useSetlists(await api('/setlists', {}, '/api')); } catch { /* 次の更新で読み直す */ }
   showSetlists();
+}
+
+function useSetlists(list) {
+  library.setlists = list;
+  if (library.setlist && !currentSetlist()) library.setlist = '';
+}
+
+/** ほかのパソコンでの変更を取り込む。開いている選択を閉じないよう、変わったときだけ表示し直す。 */
+async function syncSetlists() {
+  const loads = setlistLoads;
+  try {
+    const list = await api('/setlists', {}, '/api');
+    if (loads !== setlistLoads || JSON.stringify(list) === JSON.stringify(library.setlists)) return;
+    useSetlists(list);
+    showSetlists();
+  } catch { /* 次の更新で読み直す */ }
 }
 
 function showSetlists() {
@@ -1318,6 +1333,7 @@ let setlistQueue = Promise.resolve();
    続けて操作しても前の保存の結果から計算するよう、1つずつ順に行う。 */
 function saveSetlist(setlistId, change) {
   const run = setlistQueue.then(async () => {
+    await syncSetlists(); // ほかのパソコンで変わったばかりの内容を、上書きしない
     const latest = library.setlists.find(s => s.id === setlistId);
     if (!latest) return;
     const changes = change({ ...latest, songs: [...latest.songs] });
@@ -1650,7 +1666,7 @@ function render() {
 }
 
 async function refresh() {
-  try { songs = await api(''); render(); syncBars(); syncChords(); syncLyrics(); syncTab(); syncSections(); } catch { /* 次回の更新で復帰する */ }
+  try { songs = await api(''); render(); syncBars(); syncChords(); syncLyrics(); syncTab(); syncSections(); syncSetlists(); } catch { /* 次回の更新で復帰する */ }
 }
 async function act(id, action) {
   try { await post(id, action); } catch (e) { alert(e.message); }

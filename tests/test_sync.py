@@ -174,6 +174,25 @@ class TwoComputersTest(Base):
         b.rescan(force=True)
         self.assertEqual(b.list_setlists(), [{"id": setlist["id"], "name": "ライブ", "songs": ["song2"]}])
 
+    def test_setlist_keeps_songs_that_are_not_synced_yet(self):
+        for song_id in ("a", "c"):
+            write_song(self.library, song_id)
+        (self.library / "setlists.json").write_text(json.dumps(
+            [{"id": "live", "name": "ライブ", "songs": ["a", "late", "c"]}]), encoding="utf-8")
+        lib = self.library_for("pc-b")
+        self.assertEqual(lib.list_setlists()[0]["songs"], ["a", "c"], "届いていない曲は出さない")
+        lib.update_setlist("live", name="年末", songs=["c", "a"])  # 届く前に、名前と並びを変える
+        write_song(self.library, "late")
+        lib.rescan(force=True)
+        self.assertEqual(lib.list_setlists(), [{"id": "live", "name": "年末", "songs": ["c", "a", "late"]}])
+
+    def test_setlist_change_starts_from_the_latest(self):
+        a, b = self.library_for("pc-a"), self.library_for("pc-b")
+        a.create_setlist("Aの")
+        touch_later(self.library / "setlists.json")
+        b.create_setlist("Bの")  # 読み直す間隔を待たずに変えても、Aの変更を消さない
+        self.assertEqual([s["name"] for s in b.list_setlists()], ["Aの", "Bの"])
+
     def test_does_not_take_over_another_computers_work(self):
         # Aが分割中の曲を、Bは中断扱いにせず、そのまま待つ
         write_song(self.library, "song1", status="processing", stems=[], worker="pc-a", worker_name="Aのパソコン")

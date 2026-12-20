@@ -247,6 +247,16 @@ class UiTest(unittest.TestCase):
         self.assertEqual(self.js("[...document.querySelectorAll('[data-song]')].map(b => b.dataset.song)"),
                          ["song00000003", SONG], "セットリストの並び")
 
+    def test_setlist_changed_on_another_computer(self):
+        self.page.wait_for_function("document.querySelector('#setlist').options.length === 2")
+        path = separator.LIBRARY / "setlists.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data[0]["songs"].append("song00000002")
+        path.write_text(json.dumps([*data, {"id": "b", "name": "別のパソコンで作った", "songs": []}]), encoding="utf-8")
+        self.page.wait_for_function("document.querySelector('#setlist').options.length === 3")
+        self.page.select_option("#setlist", "live")
+        self.page.wait_for_function("document.querySelectorAll('[data-song]').length === 3")
+
     def song_menu(self, song_id, item):
         self.page.click(f"[data-tool=more][data-for={song_id}]")
         self.page.click(f"#song-menu {item}")

@@ -241,7 +241,8 @@ class Library:
         LIBRARY.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.songs = {}
-        self.setlists = []  # [{ id, name, songs: [曲のid（並び順）] }]
+        self.setlists = []  # [{ id, name, songs: [曲のid（並び順）] }]。まだ同期されていない曲のidも入っている
+        self.setlists_unreadable = False  # setlists.json はあるが読めない（同期の途中など）
         self.pending = queue.Queue()
         self.queued = set()     # 順番待ちの曲（このパソコンの処理）
         self.mtimes = {}        # meta.json の更新時刻。他のパソコンでの変更を見つけるのに使う
@@ -269,7 +270,9 @@ class Library:
 
     def list_setlists(self):
         with self.lock:
-            return [dict(s, songs=list(s["songs"])) for s in self.setlists]
+            self._refresh_setlists()
+            # 手元にない曲（同期の途中など）は、保存した内容には残したまま、画面には出さない
+            return [dict(s, songs=[i for i in s["songs"] if i in self.songs]) for s in self.setlists]
 
     def stem_path(self, song_id, stem):
         with self.lock:
@@ -628,6 +631,7 @@ class Library:
     # ---- セットリスト ----
     def create_setlist(self, name):
         with self.lock:
+            self._check_setlists()
             setlist = {"id": uuid.uuid4().hex[:12], "name": self._setlist_name(name), "songs": []}
             self.setlists.append(setlist)
             self._save_setlists()
@@ -636,6 +640,7 @@ class Library:
     def update_setlist(self, setlist_id, name=None, songs=None):
         """名前か、入っている曲（並び順のとおり）を変える。"""
         with self.lock:
+            self._check_setlists()
             setlist = next((s for s in self.setlists if s["id"] == setlist_id), None)
             if not setlist:
                 return False
@@ -643,24 +648,42 @@ class Library:
             if name is not None:
                 name = self._setlist_name(name)
             if songs is not None and (not isinstance(songs, list) or len(set(songs)) != len(songs)
-                                      or any(i not in self.songs for i in songs)):
+                                      or any(i not in self.songs and i not in setlist["songs"] for i in songs)):
                 raise ValueError("曲の指定が正しくありません")
             if name is not None:
                 setlist["name"] = name
             if songs is not None:
-                setlist["songs"] = list(songs)
+                setlist["songs"] = self._keep_hidden(setlist["songs"], songs)
             self._save_setlists()
         return True
 
     def delete_setlist(self, setlist_id):
         """セットリストを消す。中の曲は消さない。"""
         with self.lock:
+            self._check_setlists()
             kept = [s for s in self.setlists if s["id"] != setlist_id]
             if len(kept) == len(self.setlists):
                 return False
             self.setlists = kept
             self._save_setlists()
         return True
+
+    def _keep_hidden(self, old, new):
+        """画面から届いた並び new に、画面に出していない曲（まだ同期されていない曲）を、元の並び old の位置のまま残す。"""
+        merged = list(new)
+        for k, song_id in enumerate(old):
+            if song_id in self.songs or song_id in merged:
+                continue
+            before = next((i for i in reversed(old[:k]) if i in merged), None)
+            merged.insert(merged.index(before) + 1 if before else 0, song_id)
+        return merged
+
+    def _check_setlists(self):
+        """変える前に、最新の内容を読み直す。読めないときは、上書きして消さないよう断る。"""
+        self._refresh_setlists()
+        if self.setlists_unreadable:
+            raise ValueError("セットリストのファイル（setlists.json）を読めないため、変更できません。"
+                             "同期の途中なら、終わってからもう一度試してください")
 
     def _setlist_name(self, name):
         name = str(name or "").strip()
@@ -680,10 +703,12 @@ class Library:
         with self.lock:
             if not self.songs.pop(song_id, None):
                 return False
-            for setlist in self.setlists:  # セットリストからも外す
-                if song_id in setlist["songs"]:
-                    setlist["songs"].remove(song_id)
-                    self._save_setlists()
+            self._refresh_setlists()
+            listed = [s for s in self.setlists if song_id in s["songs"]]  # セットリストからも外す
+            for setlist in listed:
+                setlist["songs"].remove(song_id)
+            if listed and not self.setlists_unreadable:
+                self._save_setlists()
             if self.running_id == song_id and self.process:
                 self.process.terminate()
         folder = LIBRARY / song_id
@@ -714,10 +739,22 @@ class Library:
         try:
             self.setlists_mtime = path.stat().st_mtime
             setlists = json.loads(path.read_text(encoding="utf-8"))
-            self.setlists = [{"id": str(s["id"]), "name": str(s["name"]),
-                              "songs": [i for i in s["songs"] if i in self.songs]} for s in setlists]
+            self.setlists = [{"id": str(s["id"]), "name": str(s["name"]), "songs": list(s["songs"])} for s in setlists]
+            self.setlists_unreadable = False
+        except FileNotFoundError:
+            self.setlists, self.setlists_mtime, self.setlists_unreadable = [], None, False
         except (OSError, ValueError, KeyError, TypeError):
-            self.setlists = []
+            # 同期の途中などで読めない。「0件」とはみなさず、前の内容を保って、次の機会に読み直す
+            self.setlists_mtime, self.setlists_unreadable = None, True
+
+    def _refresh_setlists(self):
+        """ほかのパソコンで変わっていれば読み直す。"""
+        try:
+            changed = (LIBRARY / "setlists.json").stat().st_mtime != self.setlists_mtime
+        except OSError:
+            changed = bool(self.setlists) or self.setlists_unreadable
+        if changed:
+            self._load_setlists()
 
     def _read_meta(self, meta):
         try:
@@ -783,12 +820,7 @@ class Library:
             for song_id in [i for i in self.songs if i not in seen and not self._busy(i)]:
                 del self.songs[song_id]  # ほかのパソコンで削除された
                 self.mtimes.pop(song_id, None)
-            try:
-                setlists_changed = (LIBRARY / "setlists.json").stat().st_mtime != self.setlists_mtime
-            except OSError:
-                setlists_changed = bool(self.setlists)
-            if setlists_changed:
-                self._load_setlists()
+            self._refresh_setlists()
             self._check_synced()
 
     def _check_synced(self):
