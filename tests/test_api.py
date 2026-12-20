@@ -201,6 +201,24 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.post("/api/songs/nothing/sections", {"sections": []})[0], 404)
         self.assertEqual(self.get("/api/songs/nothing/sections")[0], 404)
 
+    def test_mixer(self):
+        path = f"/api/songs/{SONG}/mixer"
+        self.assertEqual(self.get(path)[1], {"mixer": None}, "保存していなければ初期値で開く")
+        good = {"rate": 0.75, "key": -2, "tracks": {"guitar": {"volume": 0.5, "pan": -0.3, "mute": True}}}
+        self.assertEqual(self.post(path, good)[0], 200)
+        self.assertEqual(self.get(path)[1], {"mixer": good})
+        track = good["tracks"]["guitar"]
+        for bad in ({**good, "rate": 2}, {**good, "key": 7}, {**good, "key": 1.5}, {**good, "tracks": []}, {"rate": 1}, [],
+                    {**good, "tracks": {"guitar": {**track, "volume": 1.1}}}, {**good, "tracks": {"guitar": {**track, "pan": -2}}},
+                    {**good, "tracks": {"guitar": {**track, "mute": 1}}}, {**good, "tracks": {"../x": track}}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.post(path, bad)[0], 400)
+        self.assertEqual(self.get(path)[1], {"mixer": good}, "正しくない値では変えない")
+        (separator.LIBRARY / SONG / "mixer.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.get(path)[1], {"mixer": None}, "読めなければ初期値で開く")
+        self.assertEqual(self.get("/api/songs/nothing/mixer")[0], 404)
+        self.assertEqual(self.post("/api/songs/nothing/mixer", good)[0], 404)
+
     def test_setlists(self):
         status, setlist, _ = self.post("/api/setlists", {"name": "新しいセットリスト"})
         self.assertEqual((status, setlist["songs"]), (201, []))

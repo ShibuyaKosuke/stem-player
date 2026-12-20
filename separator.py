@@ -231,9 +231,24 @@ def device():
 # 楽器ごとのタブ譜の項目名（曲の情報のキーと、結果のファイル名）。ギターは以前の版との互換のため "tab"
 TABS = {"guitar": "tab", "bass": "bass_tab"}
 MAX_SECTIONS = 100
+MAX_KEY = 6  # app.js の MAX_KEY と同じ
 TAB_FRETS = {"guitar": 22, "bass": 20}  # tab.py の INSTRUMENTS と同じ
 MAX_TAB_NOTES = 20000
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
+
+
+def clean_mixer(data):
+    """ミキサーの値を確かめる。{ rate, key, tracks: { パート: { volume, pan, mute } } }"""
+    try:
+        rate, key = float(data["rate"]), data["key"]
+        tracks = {stem: {"volume": float(t["volume"]), "pan": float(t["pan"]), "mute": t["mute"]}
+                  for stem, t in data["tracks"].items()}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ValueError("ミキサーの値が正しくありません")
+    if (not 0.5 <= rate <= 1.5 or type(key) is not int or not -MAX_KEY <= key <= MAX_KEY or not set(tracks) <= set(STEM_ORDER)
+            or not all(0 <= t["volume"] <= 1 and -1 <= t["pan"] <= 1 and type(t["mute"]) is bool for t in tracks.values())):
+        raise ValueError("ミキサーの値が正しくありません")
+    return {"rate": rate, "key": key, "tracks": tracks}
 
 
 def move_folder(source, target):
@@ -409,6 +424,22 @@ class Library:
             if song_id not in self.songs:
                 return False
             self._write(LIBRARY / song_id / "sections.json", clean)
+        return True
+
+    def mixer(self, song_id):
+        """曲ごとに保存した速度・キーと、パートの音量・パン・ミュート。保存していないか、読めなければNone（初期値で開く）。"""
+        path = self.folder(song_id)
+        try:
+            return clean_mixer(json.loads((path / "mixer.json").read_text(encoding="utf-8"))) if path else None
+        except (OSError, ValueError):
+            return None
+
+    def save_mixer(self, song_id, data):
+        data = clean_mixer(data)
+        with self.lock:
+            if song_id not in self.songs:
+                return False
+            self._write(LIBRARY / song_id / "mixer.json", data)
         return True
 
     def tab_path(self, song_id, instrument="guitar"):

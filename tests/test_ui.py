@@ -319,6 +319,38 @@ class UiTest(unittest.TestCase):
         if drop:
             self.page.mouse.up()
 
+    def test_mixer_is_kept_for_each_song(self):
+        other = "song00000002"
+        state = "JSON.parse(mixerState())"
+        self.open_song()
+        initial = self.js(state)
+        self.page.click("[data-stem=guitar] .mute")
+        self.page.click("[data-stem=bass] .solo")
+        self.page.fill("[data-stem=drums] .volume", "0.4")
+        self.page.fill("[data-stem=vocals] .pan input", "-0.5")
+        self.page.fill("#speed", "80")
+        self.page.click("#key-up")
+        changed = self.js(state)
+        self.open_song(other)  # 保存を待たずに切り替える
+        self.assertEqual(self.js(state), initial, "前の曲の設定を引き継がない")
+        self.assertEqual((self.text("#speed-value"), self.text("#key-value")), ("100%", "0"))
+        self.assertFalse((separator.LIBRARY / other / "mixer.json").exists(), "開いただけでは保存しない")
+
+        def check():
+            self.assertEqual(self.js(state), changed)
+            self.assertEqual((self.text("#speed-value"), self.text("#key-value")), ("80%", "+1"))
+            self.assertEqual(self.page.get_attribute("[data-stem=guitar] .mute", "aria-pressed"), "true")
+            self.assertEqual(self.page.get_attribute("[data-stem=bass] .solo", "aria-pressed"), "false", "ソロは保存しない")
+            self.assertEqual(self.page.input_value("[data-stem=drums] .volume"), "0.4")
+            self.assertEqual(self.text("[data-stem=vocals] .pan-value"), "L50")
+        self.open_song()
+        check()
+        self.page.reload()  # 起動し直す
+        self.open_song()
+        check()
+        self.page.dblclick("[data-stem=drums] .volume")
+        self.assertEqual(self.js("player.tracks.find(t => t.stem === 'drums').volume"), 1)
+
     def test_reorder_lanes(self):
         self.open_song()
         first, second, third = self.lanes()[:3]
@@ -454,9 +486,11 @@ class UiTest(unittest.TestCase):
         self.js("player.seek(4.2)")
         self.page.wait_for_function("document.getElementById('stage-lyric-now').textContent === '二行目の歌詞'")
         self.assertIn("Am", self.text("#stage-bar"))
+        self.js("changeKey(2)")
         self.page.keyboard.press("PageDown")
         self.page.wait_for_function(f"currentSong().id === '{SONG}' && player.tracks.length")
         self.assertEqual(self.text("#stage-next"), "これが最後の曲です")
+        self.assertEqual(self.js("player.key"), 0, "前の曲のキーのまま鳴らさない")
         self.assertTrue(self.page.is_disabled("#stage-following"))
         self.page.keyboard.press("Space")
         self.page.wait_for_function("player.playing")
