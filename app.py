@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -17,7 +18,9 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが通っていない
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
+import updates  # noqa: E402
 from separator import EXPORT_FORMATS, Library, encode  # noqa: E402
+from updates import version  # noqa: E402
 
 MAX_EXPORT = 2 << 30  # 書き出す WAV の上限（2GB。44.1kHz・16bit・ステレオで3時間ほど）
 
@@ -68,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/")
         if path == "/api/setlists":
             return self.reply(library.list_setlists())
+        if path == "/api/update":
+            return self.reply(updates.status())
         if path == "/api/library":
             return self.reply({"unavailable": library.unavailable})
         if path == "/api/settings":
@@ -142,6 +147,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"ok": True})
                 except (KeyError, TypeError, ValueError) as e:
                     return self.reply({"error": str(e)}, 400)
+        if url.path.startswith("/api/update/"):
+            return self.update_action(url.path.removeprefix("/api/update/"))
         if url.path == "/api/folder/choose":
             return self.choose_song_folder()
         if url.path == "/api/folder/add":
@@ -290,6 +297,27 @@ class Handler(BaseHTTPRequestHandler):
         with file.open("rb") as f:
             shutil.copyfileobj(f, self.wfile)
 
+    def update_action(self, action):
+        """POST /api/update/check（今すぐ確かめる）、open（リリースのページを開く）、skip（この版は知らせない）、enable（知らせるか）"""
+        try:
+            if action == "check":
+                return self.reply(updates.status(now=True))
+            if action == "open":
+                webbrowser.open(f"{updates.RELEASES}/latest")
+                return self.reply({"ok": True})
+            if action == "skip":
+                updates.skip(self.read_json()["version"])
+                return self.reply({"ok": True})
+            if action == "enable":
+                updates.enable(self.read_json()["on"])
+                return self.reply({"ok": True})
+        except (KeyError, TypeError, ValueError) as e:
+            return self.reply({"error": str(e)}, 400)
+        except OSError:
+            return self.reply({"error": "確かめられませんでした。インターネットにつながっているか確認してください" if action == "check"
+                               else "設定を保存できませんでした"}, 502 if action == "check" else 400)
+        return self.reply({"error": "見つかりません"}, 404)
+
     def setlist_action(self, rest):
         """POST /api/setlists（作る）、/api/setlists/<id>（名前・曲を変える）、/api/setlists/<id>/delete"""
         try:
@@ -398,19 +426,6 @@ def add_from_folder(path, model):
         raise ValueError("ファイルが見つかりません")
     with file.open("rb") as f:
         return library.create(file.name, model, f, file.stat().st_size)
-
-
-def version():
-    """アプリの版。配布用のアプリでは Info.plist、ソースコードから動かすときは pyproject.toml にある。"""
-    here = Path(__file__).resolve().parent
-    for file, pattern in ((here.parent.parent / "Info.plist", r"<key>CFBundleShortVersionString</key>\s*<string>(.*?)</string>"),
-                          (here / "pyproject.toml", r'(?m)^version = "(.*)"')):
-        try:
-            if found := re.search(pattern, file.read_text(encoding="utf-8")):
-                return found[1]
-        except OSError:
-            pass
-    return ""
 
 
 def set_dock_icon():

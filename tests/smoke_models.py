@@ -10,6 +10,7 @@ unittest の対象にしないよう、名前を test_ で始めていない。
 import io
 import os
 import platform
+import re
 import sys
 import tempfile
 import time
@@ -24,6 +25,7 @@ os.environ["STEM_PLAYER_LIBRARY"] = library_dir  # separatorを読み込む前�
 sys.path.insert(0, os.environ.get("STEM_PLAYER_APP_DIR") or str(Path(__file__).resolve().parent.parent))
 
 import separator  # noqa: E402
+import updates  # noqa: E402
 
 RATE = 44100
 
@@ -67,7 +69,14 @@ def wait(lib, song_id, keys, limit=1800):
     sys.exit(f"時間内に終わりませんでした: {last}")
 
 
+def check_updates():
+    """配布用のアプリの中の Python で、自分の版がわかり、GitHub に（証明書の確認も含めて）つながるか。"""
+    assert re.fullmatch(r"\d+\.\d+\.\d+", updates.version()), f"版がわかりません: {updates.version()!r}"
+    print(f"版: {updates.version()}、公開中の最新: {updates.fetch_latest()}", flush=True)
+
+
 def main():
+    check_updates()
     import torch
     print(f"{platform.platform()} {platform.machine()}, torch {torch.__version__}, numpy {np.__version__}, "
           f"GPU: {separator.device() or 'なし（CPU）'}", flush=True)

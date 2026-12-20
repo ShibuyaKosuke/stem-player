@@ -39,13 +39,17 @@ def load_settings():
         return {}
 
 
+_settings_lock = threading.Lock()
+
+
 def save_settings(**changes):
-    data = {**load_settings(), **changes}
-    path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    with _settings_lock:  # 別々の設定を同時に保存しても、片方が消えないように
+        data = {**load_settings(), **changes}
+        path = settings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
 
 
 def library_location():
