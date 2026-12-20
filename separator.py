@@ -896,7 +896,14 @@ class Library:
     def _write(self, path, data):
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        for wait in (0.05, 0.1, 0.2, 0.4, None):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError:  # Windowsでは、同期アプリなどが開いている間は置き換えられない
+                if wait is None:
+                    raise
+                time.sleep(wait)
 
     def _chord_edits(self, song_id):
         """手で直したコード。{ 拍の番号: コード }"""
@@ -906,47 +913,76 @@ class Library:
     def _worker(self):
         while True:
             song_id, job = self.pending.get()
-            with self.lock:
-                self.queued.discard(song_id)
-                song = self.songs.get(song_id)
-                if not song:
-                    continue
-                self.running_id = song_id
-                if job == "separate":
-                    song["status"] = "processing"
-            folder = LIBRARY / song_id
-            if job == "beats":
-                self._run_analysis(song, "beats", folder / "stems")
-                self.analyze_chords(song_id)
-                continue
-            if job == "chords":
-                self._run_analysis(song, "chords", folder / "stems", folder / "beats.json")
-                continue
-            if job == "lyrics":
-                self._run_with_progress(song, "lyrics", folder / "stems" / "vocals.flac")
-                continue
-            if job in TABS.values():
-                instrument = next(i for i, k in TABS.items() if k == job)
-                tuning_name, capo = self.tab_setting(song["id"], instrument)
-                self._run_with_progress(song, job, folder / "stems" / f"{instrument}.flac", "tab", instrument,
-                                        tuning_name, str(capo))
-                continue
-            error, stems = None, []
             try:
-                stems = self._separate(song)
-            except Exception as e:
-                error = str(e)
-            with self.lock:
-                self.process = self.running_id = None
-                if song_id not in self.songs:  # 処理中に削除された
-                    continue
-                if error:
-                    song.update(status="error", error=error)
+                self._run_job(song_id, job)
+            except Exception as e:  # 保存できないなど。ここで止まると、後の処理がすべて進まなくなる
+                self._job_failed(song_id, job, e)
+
+    def _run_job(self, song_id, job):
+        with self.lock:
+            self.queued.discard(song_id)
+            song = self.songs.get(song_id)
+            if not song:
+                return
+            self.running_id = song_id
+            if job == "separate":
+                song["status"] = "processing"
+        folder = LIBRARY / song_id
+        if job == "beats":
+            self._run_analysis(song, "beats", folder / "stems")
+            self.analyze_chords(song_id)
+            return
+        if job == "chords":
+            self._run_analysis(song, "chords", folder / "stems", folder / "beats.json")
+            return
+        if job == "lyrics":
+            self._run_with_progress(song, "lyrics", folder / "stems" / "vocals.flac")
+            return
+        if job in TABS.values():
+            instrument = next(i for i, k in TABS.items() if k == job)
+            tuning_name, capo = self.tab_setting(song["id"], instrument)
+            self._run_with_progress(song, job, folder / "stems" / f"{instrument}.flac", "tab", instrument,
+                                    tuning_name, str(capo))
+            return
+        error, stems = None, []
+        try:
+            stems = self._separate(song)
+        except Exception as e:
+            error = str(e)
+        with self.lock:
+            self.process = self.running_id = None
+            if song_id not in self.songs:  # 処理中に削除された
+                return
+            if error:
+                song.update(status="error", error=error)
+            else:
+                song.update(status="done", progress=100, stems=stems)
+            self._save(song)
+        if not error:
+            self.analyze(song_id)
+
+    def _job_failed(self, song_id, job, error):
+        """処理の途中で思わぬ失敗をしたとき、終わっていないものを「失敗」にして、やり直せるようにする。"""
+        with self.lock:
+            self.process = self.running_id = None
+            song = self.songs.get(song_id)
+            if not song:
+                return
+            if job == "separate":
+                if song["status"] != "done":
+                    song.update(status="error", error=f"分割の結果を保存できませんでした: {error}")
                 else:
-                    song.update(status="done", progress=100, stems=stems)
+                    song["beats"] = "error"  # 分割はできた。続く解析を予約できなかった
+            elif job == "beats" and song["beats"] == "done":
+                song["chords"] = "error"  # 拍は解析できた。続くコードの解析を予約できなかった
+            elif song[job] != "done":
+                song[job] = "error"
+                if job not in ("beats", "chords"):
+                    song.update({f"{job}_progress": 0, f"{job}_error": str(error)})
+            try:
                 self._save(song)
-            if not error:
-                self.analyze(song_id)
+            except OSError:
+                pass  # 次に保存できたときに残る
 
     def _run_analysis(self, song, kind, *inputs):
         """{kind}.py を別プロセスで実行し、結果を {kind}.json に書き出させる。"""
@@ -1005,12 +1041,14 @@ class Library:
         folder = LIBRARY / song["id"]
         # 作業ファイルは同期フォルダに置くと途中のものまで同期されるので、パソコンの一時フォルダに置く
         work = Path(tempfile.mkdtemp(prefix="stem-player-"))
-        source = work / "input.wav"
         try:
-            decode(folder / song["source"], source)
-        except Exception:
+            return self._separate_in(work, song, folder)
+        finally:
             shutil.rmtree(work, ignore_errors=True)
-            raise
+
+    def _separate_in(self, work, song, folder):
+        source = work / "input.wav"
+        decode(folder / song["source"], source)
         command = [
             "-m", "demucs", "-n", song["model"], "--flac",
             # 既定のrescaleはステムごとに音量を変え、元のバランスが崩れる
@@ -1027,7 +1065,6 @@ class Library:
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         code, log = self._follow(process, song)
         if code != 0:
-            shutil.rmtree(work, ignore_errors=True)
             lines = [l for l in log if l.strip() and "%|" not in l]
             if any("Could not load file" in l for l in lines):
                 raise RuntimeError("音声として読み込めませんでした。対応形式のファイルか確認してください")
@@ -1035,7 +1072,6 @@ class Library:
         stems_dir = folder / "stems"
         shutil.rmtree(stems_dir, ignore_errors=True)
         shutil.move(str(work / song["model"]), str(stems_dir))
-        shutil.rmtree(work, ignore_errors=True)
         found = {p.stem for p in stems_dir.glob("*.flac")}
         if not found:
             raise RuntimeError("音声を読み込めませんでした。対応形式のファイルか確認してください")
