@@ -125,3 +125,14 @@ section > p.status { font-weight: 700; color: var(--ink); }
   .nav { flex-wrap: wrap; gap: 2px 20px; font-size: 14px; }
   .nav .brand { flex-basis: 100%; }
 }
+
+/* よくある質問 */
+.faq h2 { margin: 48px 0 8px; font-size: clamp(22px, 2.6vw, 28px); }
+.faq details { border-top: 1px solid var(--rule); }
+.faq details:last-of-type { border-bottom: 1px solid var(--rule); }
+.faq summary { padding: 16px 0; font-weight: 700; cursor: pointer; }
+.faq summary:hover { color: var(--link); }
+.faq details > :not(summary) { margin: 0 0 12px; color: var(--muted); }
+.faq details > :last-child { margin-bottom: 20px; }
+.faq ul { padding-left: 1.2em; }
+.faq code { background: #e6e9ed; padding: .1em .35em; border-radius: 4px; }

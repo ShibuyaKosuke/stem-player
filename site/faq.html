@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>よくある質問 — Stem Player</title>
+<meta name="description" content="Stem Player のよくある質問。動くパソコン、使える曲、分割にかかる時間、曲の保存場所、iPhone・iPad 版などについて。">
+<link rel="canonical" href="https://shibuyakosuke.github.io/stem-player/faq.html">
+<link rel="icon" href="images/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero hero-small">
+  <nav class="nav" aria-label="サイト">
+    <a class="brand" href="./"><img src="images/icon.svg" alt="" width="28" height="28">Stem Player</a>
+    <a href="./#mobile">iPhone・iPad</a>
+    <a href="faq.html" aria-current="page">よくある質問</a>
+    <a href="https://github.com/ShibuyaKosuke/stem-player">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <article class="document faq">
+    <h1>よくある質問</h1>
+    <p>ここにない困りごとは、Wiki の<a href="https://github.com/ShibuyaKosuke/stem-player/wiki/困ったとき">困ったとき</a>も見てください。解決しないときは、<a href="https://github.com/ShibuyaKosuke/stem-player/issues">GitHub の Issues</a> で受け付けています。</p>
+
+    <h2>全般</h2>
+    <details>
+      <summary>お金はかかりますか？</summary>
+      <p>パソコン版の Stem Player は無料です。ソースコードも MIT ライセンスで公開しています。</p>
+    </details>
+    <details>
+      <summary>どんなパソコンで使えますか？</summary>
+      <p>Apple シリコン（M1 以降）の Mac で macOS 14 以降、または 64ビットの Windows 10・11 です。Intel の Mac では動きません。</p>
+    </details>
+    <details>
+      <summary>曲がインターネットに送られることはありますか？</summary>
+      <p>ありません。分割・書き起こし・採譜は、すべてお使いのパソコンの中で行います。インターネットを使うのは、初めて使うときに分割や書き起こしのモデルを取ってくるときと、1日1回、新しい版が出ていないかを確かめるとき（「設定」で切れます）だけです。</p>
+    </details>
+    <details>
+      <summary>Windows で「Windows によって PC が保護されました」と出ます</summary>
+      <p>まだ電子署名をしていないためです。「詳細情報」→「実行」を押すと進めます。</p>
+    </details>
+    <details>
+      <summary>新しい版は、自動で入りますか？</summary>
+      <p>自動では入れ替わりません。新しい版があると、画面の左下に知らせが出るので、「ダウンロード」から入れ直してください。メニューの「ヘルプ」→「新しい版を確かめる」で、すぐに確かめることもできます。</p>
+    </details>
+
+    <h2>曲の分割</h2>
+    <details>
+      <summary>どんな曲を使えますか？</summary>
+      <p>MP3・M4A・WAV・FLAC・AAC・OGG・AIFF など、手元にある曲のファイルです。CD から取り込んだ曲や、保護のない形式で購入した曲が使えます。</p>
+      <p>Apple Music でダウンロードした曲や、iTunes Store の古い保護付きの曲（.m4p）など、著作権保護（DRM）の付いた曲は分割できません。</p>
+    </details>
+    <details>
+      <summary>分割には、どのくらい時間がかかりますか？</summary>
+      <p>曲の長さとパソコンの性能によって、数十秒から数分です。Apple シリコンの Mac は GPU を使って分割します。Windows は標準では CPU で分割しますが、NVIDIA の GPU があれば、GPU 用の PyTorch を入れると速くなります（<a href="https://github.com/ShibuyaKosuke/stem-player/wiki/インストール">Wiki のインストール</a>）。</p>
+      <p>初めて分割するときは、モデルを取ってくるので、さらに時間がかかります。分割している間も、ほかの曲を再生して練習できます。</p>
+    </details>
+    <details>
+      <summary>4パートと6パートは、どちらを選べばいいですか？</summary>
+      <p>ふつうは4パート（ボーカル・ドラム・ベース・その他）で十分です。ギターやピアノを聞き取りたいときや、ギターのタブ譜を作りたいときは、6パート（ギターとピアノも分ける）を選んでください。分離の質にこだわるときは、4パートの高音質（約4倍の時間）もあります。</p>
+    </details>
+    <details>
+      <summary>ギターの音が、ギターのパートに入りません</summary>
+      <p>6パートで分けても、曲によってはギターの音がピアノや「その他」に混ざります。分割のしくみの限界です。</p>
+    </details>
+    <details>
+      <summary>コード・歌詞・タブ譜が間違っています</summary>
+      <p>どれも自動で作るので、間違いがあります。コード・歌詞・タブ譜は、どれも手で直せます。小節の頭がずれているときは「ここを1小節目にする」、小節が長すぎる・短すぎるときは「小節数」で直します。詳しくは Wiki の<a href="https://github.com/ShibuyaKosuke/stem-player/wiki/小節とコード">小節とコード</a>・<a href="https://github.com/ShibuyaKosuke/stem-player/wiki/歌詞">歌詞</a>・<a href="https://github.com/ShibuyaKosuke/stem-player/wiki/タブ譜">タブ譜</a>を見てください。</p>
+    </details>
+
+    <h2>データと共有</h2>
+    <details>
+      <summary>分割した曲は、どこに保存されますか？</summary>
+      <p>Mac は <code>~/Music/Stem Player/</code>、Windows は <code>ミュージック\Stem Player</code> です（「設定」で変えられます）。曲の一覧の ⋯ の「Finderで表示」（Windows では「エクスプローラーで表示」）で、その曲のステム（FLAC）のフォルダを開けます。ステムは、ほかのアプリでもそのまま使えます。</p>
+    </details>
+    <details>
+      <summary>ほかのパソコンでも、同じ曲を使えますか？</summary>
+      <p>「設定」で、ライブラリを iCloud Drive・Dropbox・OneDrive・Google Drive などの同期フォルダに置くと、同じ同期フォルダを選んだほかのパソコン（Mac・Windows）でも、同じ曲・セットリスト・直した歌詞などを使えます。詳しくは Wiki の<a href="https://github.com/ShibuyaKosuke/stem-player/wiki/他のパソコンと共有">他のパソコンと共有</a>を見てください。</p>
+    </details>
+    <details>
+      <summary>別のパソコンに移したいです</summary>
+      <p>保存場所のフォルダをまるごと、移した先のパソコンの保存場所にコピーしてください。Mac と Windows の間でも移せます。セットリストや、直した歌詞・コード・小節も一緒に移ります。</p>
+    </details>
+
+    <h2 id="mobile">iPhone・iPad 版</h2>
+    <details>
+      <summary>iPhone・iPad 版は、いつ使えますか？</summary>
+      <p>App Store で公開する準備をしています。今は TestFlight で試験中です。</p>
+    </details>
+    <details>
+      <summary>iPhone・iPad だけで、曲を分けられますか？</summary>
+      <p>分けられません。曲を分けるのはパソコンの Stem Player で、iPhone・iPad のアプリは、分けた曲を再生するためのものです。アプリに入っているサンプル曲なら、パソコンがなくても試せます。</p>
+    </details>
+    <details>
+      <summary>パソコン版に「スマホ・タブレットに送る…」がありません</summary>
+      <p>試験中の機能なので、まだ一部の方にだけ出しています。iPhone・iPad 版を App Store で公開するのに合わせて、パソコン版のすべての方に出す予定です。</p>
+    </details>
+    <details>
+      <summary>QR コードを読み取っても、パソコンにつながりません</summary>
+      <p>次の3つを確かめてください。</p>
+      <ul>
+        <li>パソコンと iPhone・iPad が、同じ Wi-Fi につながっている</li>
+        <li>パソコンの「スマホ・タブレットに送る」の画面を開いたままにしている</li>
+        <li>iPhone・iPad の「設定」→「プライバシーとセキュリティ」→「ローカルネットワーク」で、SK Stem Player を許可している</li>
+      </ul>
+      <p>「この QR コードはもう使えません」と出たときは、パソコンで送る画面を開き直して、新しい QR コードを読み取ってください。</p>
+    </details>
+    <details>
+      <summary>同じ曲をもう一度送ると、どうなりますか？</summary>
+      <p>前に取り込んだ曲は、パソコンで変わったファイル（直した歌詞やコードなど）だけを取り直します。</p>
+    </details>
+    <details>
+      <summary>アプリを消すと、曲はどうなりますか？</summary>
+      <p>取り込んだ曲、音量などの設定、保存した区間も一緒に消えます。App Store や TestFlight で新しい版にしたときは、消えません。</p>
+    </details>
+    <details>
+      <summary>iPhone・iPad 版は、情報を集めますか？</summary>
+      <p>集めません。アカウントは要らず、開発者のサーバーもありません。曲は同じ Wi-Fi の中でパソコンから直接受け取ります。詳しくは<a href="privacy.html">プライバシーポリシー</a>を見てください。</p>
+    </details>
+  </article>
+</main>
+
+<footer class="footer">
+  <p><a href="./">Stem Player の紹介ページへ</a></p>
+</footer>
+</body>
+</html>
