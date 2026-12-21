@@ -37,5 +37,24 @@ class PublishedPagesTest(unittest.TestCase):
                     self.assertTrue((ROOT / "site" / target).exists())
                     self.assertIn(f"site/{target}", workflow)
 
+
+class AnalyticsTest(unittest.TestCase):
+    def test_every_page_has_the_tag(self):
+        for page in sorted((ROOT / "site").glob("*.html")):
+            with self.subTest(page=page.name):
+                html = page.read_text(encoding="utf-8")
+                self.assertEqual(html.count("https://www.googletagmanager.com/gtag/js?id=G-V8LWE6V491"), 1)
+                self.assertEqual(html.count("gtag('config', 'G-V8LWE6V491')"), 1)
+                self.assertIn('id="site"' if page.name == "privacy.html" else 'href="privacy.html#site"', html,
+                              "アクセス解析の説明へ案内する")
+
+    def test_app_has_no_tag(self):
+        """アプリは利用者の情報を集めない。"""
+        for path in (ROOT / "web").rglob("*"):
+            if path.suffix in (".html", ".js"):
+                with self.subTest(path=path.name):
+                    self.assertNotIn("googletagmanager", path.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
