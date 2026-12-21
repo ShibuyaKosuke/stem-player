@@ -103,3 +103,25 @@ p code { background: #e6e9ed; padding: .1em .35em; border-radius: 4px; }
 .footer { max-width: 1180px; margin: clamp(80px, 10vw, 128px) auto 0; padding: 32px clamp(20px, 5vw, 64px) 56px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 14px; }
 .footer p { max-width: 52em; margin: 0 0 8px; }
 @media (min-width: 1308px) { .footer { padding-left: 0; padding-right: 0; } }
+
+/* ---- iPhone・iPad 版 ---- */
+section > p.status { font-weight: 700; color: var(--ink); }
+.platform ul { margin: 0 0 18px; padding-left: 1.2em; }
+.platform ul li { margin-bottom: 4px; padding-left: 0; }
+/* 狭い画面で、メニューの語の途中で折り返さない */
+.nav a { white-space: nowrap; }
+
+/* プライバシーポリシー */
+.hero-small { padding-bottom: 0; }
+.document { max-width: var(--measure); margin: 0 auto; padding: clamp(48px, 7vw, 88px) 0 0; }
+.document h1 { margin: 0 0 16px; font-weight: 900; font-size: clamp(28px, 3.6vw, 40px); line-height: 1.35; }
+.document dl { margin: 32px 0 0; }
+.document dl > div { padding: 20px 0; border-top: 1px solid var(--rule); }
+.document dt { font-weight: 700; }
+.document dd { margin: 4px 0 0; color: var(--muted); }
+.date { margin-top: 32px; color: var(--muted); font-size: 15px; }
+@media (max-width: 560px) {
+  /* 名前を1行目、リンクを2行目に置く */
+  .nav { flex-wrap: wrap; gap: 2px 20px; font-size: 14px; }
+  .nav .brand { flex-basis: 100%; }
+}

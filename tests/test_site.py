@@ -26,5 +26,16 @@ class ReleaseLabelTest(unittest.TestCase):
                 fill_release.fill(html, {"tagName": tag, "publishedAt": "2026-12-20T06:26:13Z"})
 
 
+class PublishedPagesTest(unittest.TestCase):
+    def test_linked_pages_are_published(self):
+        """紹介ページから案内しているページを、pages.yml で公開し忘れない。"""
+        workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+        for page in ("index.html", "privacy.html"):
+            html = (ROOT / "site" / page).read_text(encoding="utf-8")
+            for target in set(re.findall(r'href="([a-z0-9_-]+\.html)(?:#[^"]*)?"', html)):
+                with self.subTest(page=page, target=target):
+                    self.assertTrue((ROOT / "site" / target).exists())
+                    self.assertIn(f"site/{target}", workflow)
+
 if __name__ == "__main__":
     unittest.main()
