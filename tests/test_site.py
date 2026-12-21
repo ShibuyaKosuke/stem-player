@@ -30,7 +30,7 @@ class PublishedPagesTest(unittest.TestCase):
     def test_linked_pages_are_published(self):
         """紹介ページから案内しているページを、pages.yml で公開し忘れない。"""
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
-        for page in ("index.html", "privacy.html"):
+        for page in ("index.html", "faq.html", "privacy.html"):
             html = (ROOT / "site" / page).read_text(encoding="utf-8")
             for target in set(re.findall(r'href="([a-z0-9_-]+\.html)(?:#[^"]*)?"', html)):
                 with self.subTest(page=page, target=target):

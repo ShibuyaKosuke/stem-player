@@ -33,7 +33,7 @@ jobs:
       - name: 公開するファイルだけを集める（画像を作るスクリプトは除く）
         run: |
           mkdir _site
-          cp site/index.html site/privacy.html site/style.css _site/
+          cp site/index.html site/faq.html site/privacy.html site/style.css _site/
           cp -R site/images _site/
       - name: ダウンロードボタンに、最新のリリースの版と日時を入れる（取れなければ公開せず、今のページのままにする）
         env:
