@@ -136,3 +136,5 @@ section > p.status { font-weight: 700; color: var(--ink); }
 .faq details > :last-child { margin-bottom: 20px; }
 .faq ul { padding-left: 1.2em; }
 .faq code { background: #e6e9ed; padding: .1em .35em; border-radius: 4px; }
+.faq li strong { color: var(--ink); }
+.faq li + li { margin-top: 6px; }
