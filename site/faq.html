@@ -53,7 +53,18 @@
     <details>
       <summary>どんな曲を使えますか？</summary>
       <p>MP3・M4A・WAV・FLAC・AAC・OGG・AIFF など、手元にある曲のファイルです。CD から取り込んだ曲や、保護のない形式で購入した曲が使えます。</p>
-      <p>Apple Music でダウンロードした曲や、iTunes Store の古い保護付きの曲（.m4p）など、著作権保護（DRM）の付いた曲は分割できません。</p>
+      <p>使えないファイルは、次の<a href="#unsupported">分割できないファイルはありますか？</a>を見てください。</p>
+    </details>
+    <details id="unsupported">
+      <summary>分割できないファイルはありますか？</summary>
+      <p>次のものは分割できません。</p>
+      <ul>
+        <li><strong>著作権保護（DRM）の付いた曲</strong>：Apple Music でダウンロードした曲、iTunes Store の古い保護付きの曲（.m4p）、Audible のオーディオブック（.aa・.aax）、保護付きの WMA など。保護されていて中の音を読めないためです。拡張子と中身で見分け、追加しようとすると、その場で知らせて追加しません</li>
+        <li><strong>配信サービスで聴いている曲</strong>：Spotify や YouTube などで聴いている曲は、手元に曲のファイルがないので使えません</li>
+        <li><strong>壊れているなど、読めないファイル</strong>：一覧に「失敗」と出ます。曲を開くと理由が出るので、ファイルを確かめてから「もう一度分割する」でやり直してください</li>
+      </ul>
+      <p>iTunes Store で購入した曲でも、2009年以降の .m4a は保護がないので使えます。CD から取り込んだ曲や、DRM のない形式で購入・配布された曲も使えます。</p>
+      <p>フォルダごと追加するときは、MP3・WAV・M4A・FLAC・AAC・OGG・Opus・AIFF・WMA のファイルだけを追加し、音声ではないファイル、隠しファイル、Stem Player のライブラリの中の分割済みの曲は飛ばします。</p>
     </details>
     <details>
       <summary>分割には、どのくらい時間がかかりますか？</summary>
@@ -128,5 +139,14 @@
 <footer class="footer">
   <p><a href="./">Stem Player の紹介ページへ</a></p>
 </footer>
+<script>
+// 質問へのリンク（#unsupported など）で来たときは、その質問を開いておく
+function openTarget() {
+  const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (target && target.tagName === 'DETAILS') target.open = true;
+}
+addEventListener('hashchange', openTarget);
+openTarget();
+</script>
 </body>
 </html>
