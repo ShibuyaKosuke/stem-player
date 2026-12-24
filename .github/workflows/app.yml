@@ -16,6 +16,7 @@ on:
       - icon/**
       - packaging/**
       - tests/smoke_models.py
+      - tests/test_telemetry.py
       - .github/workflows/app.yml
   pull_request:
     paths:
@@ -27,6 +28,7 @@ on:
       - icon/**
       - packaging/**
       - tests/smoke_models.py
+      - tests/test_telemetry.py
       - .github/workflows/app.yml
   workflow_dispatch:
 
@@ -55,6 +57,11 @@ jobs:
             "$APP/Contents/Resources/python/bin/python3" -c "
           import sys, torch, demucs, av, webview, faster_whisper, onnxruntime, beat_this, soundfile, send2trash
           print(sys.executable); print('torch', torch.__version__, 'MPS', torch.backends.mps.is_available())"
+      - name: ONNX Runtime が利用情報を送らない設定になっているか
+        run: |
+          env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            STEM_PLAYER_APP_DIR="$PWD/$APP/Contents/Resources/app" \
+            "$APP/Contents/Resources/python/bin/python3" -B tests/test_telemetry.py -v
       - name: 起動して、画面と API が返ってくるか
         run: |
           export STEM_PLAYER_LIBRARY="$RUNNER_TEMP/library" STEM_PLAYER_SETTINGS="$RUNNER_TEMP/settings.json"
