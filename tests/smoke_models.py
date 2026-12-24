@@ -11,10 +11,12 @@ import io
 import os
 import platform
 import re
+import socket
 import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import soundfile
@@ -102,9 +104,22 @@ def main():
         text = lib.tab_path(created["id"], instrument).read_text()
         print(f"  {instrument}: {text.count('fret')}音", flush=True)
 
-    print("歌詞（Whisper tiny で、書き起こしが動くことだけ）", flush=True)
-    from faster_whisper import WhisperModel
-    model = WhisperModel("tiny", device="cpu", compute_type="int8")
+    print("歌詞（Whisper tiny で、書き起こしが動くことと、2回目からは通信しないこと）", flush=True)
+    import lyrics
+    from hf_xet import XetConfig
+    assert XetConfig().get("telemetry.enabled") is False, "ダウンロードの性能情報を送る設定になっています"
+    tiny = "Systran/faster-whisper-tiny"
+    lyrics.load_model(tiny)
+    connections = []
+
+    def refuse(*args, **options):
+        connections.append(args)
+        raise OSError("通信しない")
+    with mock.patch.object(socket, "getaddrinfo", refuse), mock.patch.object(socket.socket, "connect", refuse):
+        model = lyrics.load_model(tiny)
+    assert not connections, f"保存済みのモデルなのに、通信しようとしました: {connections}"
+    folder = lyrics.snapshot_download(tiny, local_files_only=True, allow_patterns=lyrics.FILES)
+    assert lyrics.broken_files(tiny, folder, thorough=True) == [], "正しいファイルを、壊れていると見分けました"
     segments, info = model.transcribe(str(Path(library_dir) / created["id"] / "stems" / "vocals.flac"), vad_filter=True)
     print(f"  {len(list(segments))}行、言語の推定: {info.language}", flush=True)
 
