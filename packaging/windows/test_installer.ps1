@@ -30,8 +30,12 @@ Write-Host "== Visual C++ のライブラリを、パソコンに入っている
 & $python -s -B packaging\windows\check_dlls.py "$app"
 if ($LASTEXITCODE -ne 0) { throw "ライブラリの確認に失敗しました" }
 
-Write-Host "== モデルを通しで動かす"
 $env:STEM_PLAYER_APP_DIR = "$app\app"
+Write-Host "== 歌詞のモデルが保存済みなら、Hugging Face に接続しないか"
+& $python -s -B tests\test_model_download.py -v
+if ($LASTEXITCODE -ne 0) { throw "歌詞のモデルの保存の確認に失敗しました" }
+
+Write-Host "== モデルを通しで動かす"
 & $python -s -B tests\smoke_models.py
 if ($LASTEXITCODE -ne 0) { throw "モデルの通し実行に失敗しました" }
 
