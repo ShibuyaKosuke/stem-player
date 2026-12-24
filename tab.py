@@ -14,6 +14,7 @@ pitchはMIDI番号、stringは1（いちばん高い弦）〜弦の数（いち�
 """
 import itertools
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -93,10 +94,23 @@ def resample(audio, rate):
     return (np.fft.irfft(out, length) * length / len(audio)).astype(np.float32)
 
 
+def load_onnxruntime():
+    """ONNX Runtime を、利用情報を Microsoft に送らない設定にして読み込む。
+
+    配布されている ONNX Runtime は、初期設定で利用情報（OS・CPU・モデルの情報など）を送る。止め方は OS で違う。
+    - Mac（と Linux）: 環境変数で止める。読み込んだときに見るので、import より前に決める
+    - Windows: 環境変数は見ない。Windows の診断データの仕組みへの書き出しを、読み込んだあとに API で止める
+    https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/Privacy.md
+    """
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+    import onnxruntime
+    onnxruntime.disable_telemetry_events()
+    return onnxruntime
+
+
 def activations(audio, progress=lambda percent: None):
     """モデルを実行し、フレームごと・音ごとの { note, onset } の強さ（0〜1）を返す。"""
-    import onnxruntime
-    session = onnxruntime.InferenceSession(str(MODEL), providers=["CPUExecutionProvider"])
+    session = load_onnxruntime().InferenceSession(str(MODEL), providers=["CPUExecutionProvider"])
     overlap = OVERLAP_FRAMES * HOP
     padded = np.concatenate([np.zeros(overlap // 2, np.float32), audio])
     starts = list(range(0, len(padded), WINDOW - overlap))
