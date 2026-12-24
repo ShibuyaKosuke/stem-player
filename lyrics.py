@@ -76,8 +76,12 @@ def git_ids(file):
         while chunk := f.read(1 << 20):
             plain.update(chunk)
             sha256.update(chunk)
-    pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{sha256.hexdigest()}\nsize {size}\n".encode()
-    return plain.hexdigest(), hashlib.sha1(b"blob %d\0" % len(pointer) + pointer).hexdigest()
+    return plain.hexdigest(), lfs_id(sha256.hexdigest(), size)
+
+
+def lfs_id(sha256, size):
+    pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{sha256}\nsize {size}\n".encode()
+    return hashlib.sha1(b"blob %d\0" % len(pointer) + pointer).hexdigest()
 
 
 def main(vocals, output):

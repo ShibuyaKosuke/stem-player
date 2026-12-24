@@ -107,6 +107,7 @@ def main():
     print("歌詞（Whisper tiny で、書き起こしが動くことと、2回目からは通信しないこと）", flush=True)
     import lyrics
     from hf_xet import XetConfig
+    from huggingface_hub import HfApi
     assert XetConfig().get("telemetry.enabled") is False, "ダウンロードの性能情報を送る設定になっています"
     tiny = "Systran/faster-whisper-tiny"
     lyrics.load_model(tiny)
@@ -120,6 +121,13 @@ def main():
     assert not connections, f"保存済みのモデルなのに、通信しようとしました: {connections}"
     folder = lyrics.snapshot_download(tiny, local_files_only=True, allow_patterns=lyrics.FILES)
     assert lyrics.broken_files(tiny, folder, thorough=True) == [], "正しいファイルを、壊れていると見分けました"
+    # アプリで使う大きいモデルは、model.bin（1.6GB）のほかを取ってきて、一覧と合うことだけ確かめる
+    # （合わないと、書き起こしのたびに取り直してしまう）
+    folder = lyrics.snapshot_download(lyrics.MODEL, allow_patterns=[f for f in lyrics.FILES if f != "model.bin"])
+    assert lyrics.broken_files(lyrics.MODEL, folder, thorough=True) == [], "大きいモデルのファイルが、一覧と合いません"
+    info = HfApi().get_paths_info(lyrics.MODEL, "model.bin")[0]
+    assert lyrics.lfs_id(info.lfs.sha256, info.size) == info.blob_id, "大きいモデルの model.bin が、一覧と合いません"
+    print(f"  保存済みのモデルは通信なしで読み込めました。大きいモデルのファイル: {sorted(p.name for p in Path(folder).iterdir())}", flush=True)
     segments, info = model.transcribe(str(Path(library_dir) / created["id"] / "stems" / "vocals.flac"), vad_filter=True)
     print(f"  {len(list(segments))}行、言語の推定: {info.language}", flush=True)
 
