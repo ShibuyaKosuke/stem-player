@@ -265,6 +265,10 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(self.post("/api/songs/nothing/transcribe")[0], 404)
             self.assertEqual(self.post(f"/api/songs/{SONG}/bass-tab")[0], 200, "ベースを採譜する")
             self.assertEqual(self.post(f"/api/songs/{SONG}/bass-tab")[0], 404, "採譜している間は重ねて予約しない")
+            for _ in range(200):  # 子プロセスは、ジョブのスレッドがあとから始める
+                if writers:
+                    break
+                threading.Event().wait(0.02)
             os.close(writers[0])
             for _ in range(200):
                 if state() == "error":
