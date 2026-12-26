@@ -86,7 +86,7 @@ class ApiTest(unittest.TestCase):
     def test_pages(self):
         for path, kind in (("/", "text/html"), ("/app.js", "text/javascript"), ("/engine.js", "text/javascript"),
                            ("/render.js", "text/javascript"), ("/tabedit.js", "text/javascript"),
-                           ("/chords.js", "text/javascript"), ("/style.css", "text/css")):
+                           ("/chords.js", "text/javascript"), ("/bars.js", "text/javascript"), ("/style.css", "text/css")):
             with self.subTest(path=path):
                 status, body, response = self.get(path)
                 self.assertEqual((status, response.getheader("Content-Type").split(";")[0]), (200, kind))
