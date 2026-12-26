@@ -111,6 +111,7 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 - `models/basic_pitch/` 採譜のモデル（[Basic Pitch](https://github.com/spotify/basic-pitch)、Apache License 2.0）
 - `web/engine.js` 同期再生・リピート・速度とキーの変更・パン・カウントイン・クリック（AudioWorklet）
 - `web/render.js` 書き出す音を、再生と同じエンジンで作る（Web Worker）
+- `web/bars.js` 検出した小節頭の乱れを直す計算
 - `web/chords.js` コード名の表記・移調と、小節への割り当て
 - `web/tabedit.js` タブ譜の手直しの計算（弦の移し替え、目盛りへのそろえ方など）
 - `web/lyricfit.js` 貼り付けた歌詞に、書き起こしから時刻を付ける計算

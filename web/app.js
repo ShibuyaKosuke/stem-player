@@ -152,7 +152,7 @@ const bars = { songId: null, data: null, list: [], bpm: 0 };
 function buildBars({ beats, downbeats }, first, scale) {
   if (beats.length < 2 || !downbeats.length) return { list: [], bpm: 0 };
   const nearest = t => beats.reduce((best, b, i) => Math.abs(b - t) < Math.abs(beats[best] - t) ? i : best, 0);
-  const downs = [...new Set(downbeats.map(nearest))];
+  const downs = regularDowns([...new Set(downbeats.map(nearest))]);
   const origin = first == null ? downs[0] : nearest(first);
   // 指定された拍が小節頭でなければ、全体の小節頭を同じ拍数だけずらす
   const shift = origin - (downs.findLast(i => i <= origin) ?? downs[0]);

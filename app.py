@@ -27,6 +27,7 @@ MAX_EXPORT = 2 << 30  # 書き出す WAV の上限（2GB。44.1kHz・16bit・ス
 
 WEB = Path(__file__).parent / "web"
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+         "/bars.js": ("bars.js", "text/javascript"),
          "/chords.js": ("chords.js", "text/javascript"),
          "/tabedit.js": ("tabedit.js", "text/javascript"),
          "/lyricfit.js": ("lyricfit.js", "text/javascript"),
