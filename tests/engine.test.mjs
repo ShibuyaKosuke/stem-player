@@ -174,6 +174,33 @@ test('カウント中は位置が進まず、一時停止すると曲は鳴ら�
   assert.equal(engine.ideal, 0);
 });
 
+test('鳴っている途中から数え始めても、音が急に切れず、4つ数えてから曲に入る', () => {
+  const engine = makeEngine();
+  engine.play(3 * RATE);
+  play(engine, 0.5);
+  engine.play(RATE, clicksBefore(1, 0.5));
+  // 絞っている間（クリックが鳴る前）の波形が、曲の波形より急に変わらない
+  const fade = play(engine, 256 / RATE);
+  assert.ok(maxStep(fade) < AMPLITUDE / 32768 * 2 * Math.PI * 440 / RATE * 1.6);
+  assert.ok(Math.abs(fade.at(-1)) < 0.01);
+  play(engine, 0.7);
+  assert.equal(engine.counting, 2);
+  assert.equal(engine.ideal, RATE);
+  play(engine, 1.8);
+  assert.equal(engine.counting, 0);
+  assert.ok(Math.abs(engine.ideal / RATE - 1.5) < 0.02, `位置 ${engine.ideal / RATE}秒`);
+});
+
+test('数え始める前に止めたら、数えない', () => {
+  const engine = makeEngine();
+  engine.play(3 * RATE);
+  play(engine, 0.5);
+  engine.play(RATE, clicksBefore(1, 0.5));
+  engine.pause();
+  play(engine, 0.1);
+  assert.ok(play(engine, 1).every(v => v === 0));
+});
+
 test('カウントインなしの再生は、すぐに曲が始まる', () => {
   const engine = makeEngine();
   engine.play(RATE);

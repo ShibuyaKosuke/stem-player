@@ -61,9 +61,11 @@ const player = {
     this.count = plan ? 1 : 0;
     this.send('play', { at: this.position, clicks: plan?.clicks });
   },
-  seek(seconds) {
+  /** 戻る操作。再生中に曲の頭まで戻ったら、頭から再生するときと同じように数えてから入る。 */
+  back(seconds) { this.seek(seconds, this.countIn && seconds <= 0); },
+  seek(seconds, countingIn = false) {
     this.position = Math.max(0, Math.min(this.duration, seconds));
-    if (this.playing && this.count) this.start(); // カウント中に移動したら、移動先に合わせて数え直す
+    if (this.playing && (this.count || countingIn)) this.start(); // カウント中に移動したら、移動先に合わせて数え直す
     else this.send('seek', { at: this.position });
   },
   setRate(rate) { this.rate = rate; this.send('rate', { rate }); mixerChanged(); },
@@ -292,7 +294,7 @@ function moveBar(direction) {
     const next = bars.list.find(b => b.beats[0] > now + 0.01);
     if (next) player.seek(next.beats[0]);
   } else { // 小節の途中ならその頭へ、頭の直後なら前の小節へ
-    player.seek(bars.list.findLast(b => b.beats[0] < now - 0.4)?.beats[0] ?? 0);
+    player.back(bars.list.findLast(b => b.beats[0] < now - 0.4)?.beats[0] ?? 0);
   }
 }
 
@@ -2437,7 +2439,7 @@ function frame() {
 
 /* ---------- 操作 ---------- */
 $('play').onclick = () => player.toggle();
-$('rewind').onclick = () => player.seek(0);
+$('rewind').onclick = () => player.back(0);
 $('master').oninput = e => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.01);
 $('count-in').onclick = toggleCountIn;
 // 音量のつまみの左側を塗る（標準の見た目を使わないので、割合をCSSへ渡す）
@@ -2605,13 +2607,13 @@ addEventListener('keydown', e => {
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
   const slider = e.target.type === 'range';
   if (e.code === 'Space') player.toggle();
-  else if (e.key === 'ArrowLeft' && !slider) e.shiftKey ? player.seek(player.position - 5) : moveBar(-1);
+  else if (e.key === 'ArrowLeft' && !slider) e.shiftKey ? player.back(player.position - 5) : moveBar(-1);
   else if (e.key === 'ArrowRight' && !slider) e.shiftKey ? player.seek(player.position + 5) : moveBar(1);
   else if (e.code === 'KeyL') toggleLoop();
   else if (e.code === 'KeyC') toggleCountIn();
   else if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey && sections.list?.[e.code.slice(5) - 1]) applySection(e.code.slice(5) - 1);
   else if (e.code === 'KeyK') toggleMetronome();
-  else if (e.key === 'Home' && !slider) player.seek(0);
+  else if (e.key === 'Home' && !slider) player.back(0);
   else return;
   e.preventDefault();
 });
@@ -2658,9 +2660,9 @@ const MENU = {
   'tab-start': { can: () => ['tab-start', 'tab-retry', 'tab-redo'].some(canPress), run: startTab, title: () => canPress('tab-redo') ? '採譜し直す…' : '採譜する' },
   'tab-edit': press('tab-edit'),
   play: { ...playing(() => player.toggle()), title: () => player.playing ? '一時停止' : '再生' },
-  rewind: playing(() => player.seek(0)),
+  rewind: playing(() => player.back(0)),
   'bar-back': playing(() => moveBar(-1)), 'bar-forward': playing(() => moveBar(1)),
-  back: playing(() => player.seek(player.position - 5)), forward: playing(() => player.seek(player.position + 5)),
+  back: playing(() => player.back(player.position - 5)), forward: playing(() => player.seek(player.position + 5)),
   loop: press('loop', { on: pressed('loop') }),
   section: { can: () => canPress('section') },
   'section-save': { can: () => canPress('section') && !!player.loop, run: addSection },

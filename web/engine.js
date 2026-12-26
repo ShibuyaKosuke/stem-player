@@ -59,6 +59,7 @@ class StemEngine {
     this.fade = null;
     this.pending = null;
     this.count = null;
+    this.held = null; // 曲の音が消えるのを待っているカウントイン { sample, clicks }
     this.clicks = []; // 鳴っているクリック { from: 鳴り始めからのサンプル数（負ならまだ）, freq }
     this.metronome = null;
     this.loop = null;
@@ -107,15 +108,20 @@ class StemEngine {
      atは開始位置より前（負でもよい）。曲と同じ時間軸で進めるので、途中で速度を変えても拍は合う。 */
   play(sample, clicks = null) {
     this.ended = false;
+    this.held = null;
+    if (clicks?.length && this.gate > 0) { // 鳴っている途中から数え始めると、音が急に切れてプツッと鳴る。音を絞り、消えてから数える
+      this.playing = false;
+      this.held = { sample, clicks };
+      return;
+    }
     this.playing = true;
     if (clicks?.length) {
-      this.gate = 0;
       this.count = { clicks, next: 0, at: clicks[0].at, end: sample };
     } else this.count = null;
     this.seek(sample);
   }
 
-  pause() { this.playing = false; this.count = null; }
+  pause() { this.playing = false; this.count = null; this.held = null; }
 
   /** カウントイン中なら、今が何拍目か。それ以外は0。 */
   get counting() { return this.count ? this.count.clicks[Math.max(0, this.count.next - 1)].number : 0; }
@@ -225,7 +231,10 @@ class StemEngine {
     const total = left.length;
     let at = 0;
     while (at < total) {
-      if (!this.playing && this.gate === 0) return;
+      if (!this.playing && this.gate === 0) {
+        if (!this.held) return;
+        this.play(this.held.sample, this.held.clicks);
+      }
       if (this.count) { at += this.advanceCount(at, total - at); continue; }
       if (this.pending != null && !this.fade) {
         this.startFade(Math.round(this.pending), JUMP_FADE);
@@ -251,7 +260,7 @@ class StemEngine {
       this.ideal += count * this.rate;
       at += count;
       if (this.ideal >= this.length) {
-        this.playing = false; this.ended = true; this.gate = 0; this.fade = null;
+        this.playing = false; this.ended = !this.held; this.gate = 0; this.fade = null;
         this.place(this.length);
       }
     }

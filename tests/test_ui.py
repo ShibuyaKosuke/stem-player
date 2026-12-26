@@ -506,6 +506,26 @@ class UiTest(unittest.TestCase):
         self.page.keyboard.press("c")
         self.assertEqual(self.page.get_attribute("#count-in", "aria-pressed"), "true")
 
+    def test_rewind_counts_in(self):
+        self.open_song()
+        # 音は出さず、再生中に戻ったときにエンジンへ送る操作だけを見る
+        self.js("window.sent = []; player.send = (t, d = {}) => { sent.push([t, d.clicks?.length ?? 0]); }; player.playing = true")
+        def after(action, at=5):
+            self.js(f"sent.length = 0; player.count = 0; player.position = {at}")
+            action()
+            return self.js("sent.at(-1)")
+        rewind = lambda: self.page.click("#rewind")
+        press = lambda key: lambda: self.page.keyboard.press(key)
+        self.assertEqual(after(rewind), ["seek", 0], "カウントインが切なら数えない")
+        self.js("player.countIn = true")
+        self.assertEqual(after(rewind), ["play", 4])
+        self.js("document.activeElement.blur()")
+        self.assertEqual(after(press("Home")), ["play", 4])
+        self.assertEqual(after(press("Shift+ArrowLeft"), 3), ["play", 4], "5秒戻って頭に届いた")
+        self.assertEqual(after(press("Shift+ArrowLeft"), 9), ["seek", 0], "途中に戻るときは数えない")
+        self.js("player.playing = false")
+        self.assertEqual(after(rewind), ["seek", 0], "止めているときは鳴らさない")
+
     # ---- タブ譜 ----
     def test_tab_edit(self):
         self.open_song()
