@@ -862,7 +862,7 @@ wheels = [
 
 [[package]]
 name = "stem-player"
-version = "0.2.8"
+version = "0.2.9"
 source = { virtual = "." }
 dependencies = [
     { name = "beat-this" },
