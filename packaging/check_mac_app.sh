@@ -1,0 +1,42 @@
+#!/bin/bash
+# 作った Mac 用のアプリ（.app）を確かめる。「配布用のアプリ」と「リリース」の両方で使う。
+#   packaging/check_mac_app.sh "dist/Stem Player.app"
+# Homebrew・uv・ffmpeg のない環境（env -i）で、アプリの中の Python とコードだけを使う。
+set -euo pipefail
+APP=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+TMP=${RUNNER_TEMP:-$(mktemp -d)}
+PY="$APP/Contents/Resources/python/bin/python3"
+clean() { env -i HOME="$HOME" TMPDIR="$TMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+  STEM_PLAYER_SETTINGS="$TMP/settings.json" STEM_PLAYER_APP_DIR="$APP/Contents/Resources/app" "$@"; }
+
+echo "::group::アプリの外のものを使っていないか（Homebrew・uv なしで読み込めるか）"
+clean "$PY" -c "
+import sys, torch, demucs, av, webview, faster_whisper, onnxruntime, beat_this, soundfile, send2trash
+print(sys.executable); print('torch', torch.__version__, 'MPS', torch.backends.mps.is_available())"
+echo "::endgroup::"
+
+echo "::group::ONNX Runtime が利用情報を送らない設定になっているか"
+clean "$PY" -B tests/test_telemetry.py -v
+echo "::endgroup::"
+
+echo "::group::歌詞のモデルが保存済みなら、Hugging Face に接続しないか"
+clean "$PY" -B tests/test_model_download.py -v
+echo "::endgroup::"
+
+echo "::group::起動して、画面と API が返ってくるか"
+STEM_PLAYER_LIBRARY="$TMP/library" STEM_PLAYER_SETTINGS="$TMP/settings.json" \
+  "$APP/Contents/MacOS/Stem Player" --serve > "$TMP/serve.log" 2>&1 &
+SERVER=$!
+trap 'kill $SERVER 2>/dev/null || true' EXIT
+URL=
+for _ in $(seq 1 60); do URL=$(head -1 "$TMP/serve.log" | grep -o 'http://[^ ]*' || true); [ -n "$URL" ] && break; sleep 1; done
+echo "URL: $URL"
+curl -sf "$URL" | grep -q "Stem Player"
+curl -sf -H "X-Stem-Player: 1" "${URL}api/songs"
+echo
+kill $SERVER
+echo "::endgroup::"
+
+echo "::group::モデルを通しで動かす（ffmpeg なし）"
+clean "$PY" tests/smoke_models.py
+echo "::endgroup::"
