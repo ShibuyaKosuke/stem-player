@@ -1,18 +1,9 @@
 name: 実機で動作確認
 
 # 実際のMac（Apple シリコン）とWindowsに uv.lock のとおり依存を入れ、学習済みのモデルで
-# 分割・拍・コード・タブ譜・歌詞の処理を通しで動かす。依存や処理のコードが変わったときに動かす。
+# 分割・拍・コード・タブ譜・歌詞の処理を通しで動かす。依存や処理のコードが変わった PR で動かす。
+# main に入ったあとは動かさない（PR で、main に入れた状態を確かめている）。版を上げるだけの PR も、「リリース」に任せる。
 on:
-  push:
-    branches: [main]
-    paths:
-      - pyproject.toml
-      - uv.lock
-      - "*.py"
-      - "make_app.*"
-      - tests/**
-      - models/**
-      - .github/workflows/devices.yml
   pull_request:
     paths:
       - pyproject.toml
@@ -21,6 +12,7 @@ on:
       - "make_app.*"
       - tests/**
       - models/**
+      - .github/scripts/needs_build.sh
       - .github/workflows/devices.yml
   workflow_dispatch:
 
@@ -32,8 +24,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: 版を上げるだけか
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: check
+        run: .github/scripts/needs_build.sh "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}"
+
   models:
     name: モデルを動かす（${{ matrix.name }}）
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:

@@ -80,7 +80,7 @@ jobs:
         run: |
           packaging/make_dmg.sh dist
           packaging/notarize.sh dist/Stem-Player-mac-arm64.dmg
-      - name: .dmg から取り出したアプリで、モデルを通しで動かす（Homebrew・uv・ffmpeg なし）
+      - name: .dmg から取り出したアプリを確かめる（署名・公証、Homebrew・uv・ffmpeg なしで読み込み・利用情報・オフライン・起動・モデルの通し実行）
         run: |
           MOUNT="$RUNNER_TEMP/dmg"; mkdir -p "$MOUNT"
           hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" dist/Stem-Player-mac-arm64.dmg
@@ -89,9 +89,7 @@ jobs:
           INSTALLED="$RUNNER_TEMP/Stem Player.app"
           codesign --verify --deep --strict "$INSTALLED"
           spctl --assess --type execute -vv "$INSTALLED"  # ダウンロードした人の Mac で、止められずに開けるか
-          env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-            STEM_PLAYER_SETTINGS="$RUNNER_TEMP/settings.json" STEM_PLAYER_APP_DIR="$INSTALLED/Contents/Resources/app" \
-            "$INSTALLED/Contents/Resources/python/bin/python3" tests/smoke_models.py
+          packaging/check_mac_app.sh "$INSTALLED"
       - uses: actions/upload-artifact@v4
         with:
           name: release-mac
