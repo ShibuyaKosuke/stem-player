@@ -209,11 +209,10 @@ class UiTest(unittest.TestCase):
 
     def test_share_to_mobile(self):
         self.page.click("#settings")
-        self.page.wait_for_selector("#settings-update")
-        self.assertFalse(self.page.is_visible("#share-open"))  # 有効にしていなければ出さない
-        self.page.keyboard.press("Escape")
-        separator.save_settings(share=True)
-        self.page.click("#settings")
+        with mock.patch("app.webbrowser.open") as opened:
+            self.page.click("#share-about")
+            self.page.wait_for_timeout(300)
+        opened.assert_called_once_with("https://shibuyakosuke.github.io/stem-player/#mobile")
         with mock.patch("share.addresses", return_value=["127.0.0.1"]):
             self.page.click("#share-open")
             self.page.wait_for_selector("#share-code svg")

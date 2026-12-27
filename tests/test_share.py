@@ -30,7 +30,6 @@ class ShareTest(unittest.TestCase):
         (self.root / SONG / "source.mp3").write_bytes(b"original")
         self.library = separator.Library()
         self.share = share.Share(lambda: self.library)
-        separator.save_settings(share=True)
         with mock.patch.object(share, "addresses", return_value=["127.0.0.1"]):
             self.info = self.share.start()
         query = parse_qs(urlparse(self.info["url"]).query)
@@ -39,7 +38,6 @@ class ShareTest(unittest.TestCase):
     def tearDown(self):
         self.share.stop()
         self.library.shutdown()
-        separator.save_settings(share=False)
         separator.LIBRARY = self.original
         shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -107,13 +105,10 @@ class ShareTest(unittest.TestCase):
             time.sleep(0.8)
             self.assertFalse(self.share.status()["active"])
 
-    def test_off_by_default(self):
-        self.share.stop()
-        for value in (False, None, "true", 1):
-            separator.save_settings(share=value)
-            with mock.patch.object(share, "addresses", return_value=["127.0.0.1"]), self.assertRaises(ValueError):
-                self.share.start()
-            self.assertFalse(self.share.status()["active"])
+    def test_closed_until_asked(self):
+        """設定は何もいらない。ただし、送る画面を開く（start）までは、サーバーを出さない。"""
+        self.assertNotIn("share", separator.load_settings())
+        self.assertEqual(share.Share(lambda: self.library).status(), {"active": False, "sent": []})
 
     def test_without_network(self):
         with mock.patch.object(share, "addresses", return_value=[]), self.assertRaises(ValueError):
