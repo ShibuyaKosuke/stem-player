@@ -1,7 +1,6 @@
 """スマホ・タブレットのアプリに、同じ Wi-Fi の中で曲を渡す。
 
 画面用のサーバー（app.py、127.0.0.1 だけ）とは別に、読み取り専用のサーバーを LAN に出す。
-試験中の機能で、設定ファイル（settings.json）に "share": true と書いたときだけ使える。
 出すのは「スマホ・タブレットに送る」の画面を開いている間だけ。開くたびに合言葉（token）を作り直し、
 QR コードで渡す。合言葉のない要求は、何があるかも教えずに断る。
 """
@@ -15,17 +14,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlencode, urlparse
 
-from separator import load_settings
-
 # 渡すファイル。元の曲（source.*）は渡さない。ここにないものは、要求されても断る
 FILES = ("meta.json", "beats.json", "chords.json", "chord_edits.json", "lyrics.json", "lyrics_edits.json",
          "tab.json", "tab_edits.json", "bass_tab.json", "bass_tab_edits.json", "sections.json", "mixer.json")
+ABOUT = "https://shibuyakosuke.github.io/stem-player/#mobile"  # アプリの説明（紹介ページ）
 IDLE = 600  # 画面からの確認も、アプリからの要求も、この秒数なければ閉じる（画面が閉じられずに消えたとき）
-
-
-def enabled():
-    """設定ファイルで有効にしてあるか。"""
-    return load_settings().get("share") is True
 
 
 def addresses():
@@ -71,8 +64,6 @@ class Share:
 
     def start(self):
         """共有を始めて、アプリで開く URL と QR コード（SVG）を返す。"""
-        if not enabled():
-            raise ValueError("この機能は有効になっていません")
         import segno
         hosts = addresses()
         if not hosts:

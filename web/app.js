@@ -1522,7 +1522,6 @@ async function openSettings() {
   $('settings-fixed').hidden = !info.fixed;
   $('settings-choices').hidden = $('settings-apply').hidden = $('settings-default').hidden = info.fixed;
   $('settings-choose').hidden = !info.can_choose;
-  $('settings-share').hidden = !info.share; // 試験中。設定ファイルで有効にしたときだけ出す
   $('settings-path').value = '';
   const pick = path => {
     $('settings-path').value = path;
@@ -2563,6 +2562,7 @@ $('settings-update').onchange = async () => {
 };
 $('settings-cancel').onclick = () => $('settings-dialog').close();
 $('share-open').onclick = openShare;
+$('share-about').onclick = () => api('/about', { method: 'POST' }, '/api/share').catch(e => setText('settings-error', e.message));
 $('share-close').onclick = () => $('share-dialog').close();
 $('share-dialog').addEventListener('close', stopShare); // Esc で閉じたときも
 $('settings-apply').onclick = () => changeLibrary($('settings-path').value);
