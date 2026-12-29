@@ -19,7 +19,7 @@ if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが�
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
 import updates  # noqa: E402
-from separator import EXPORT_FORMATS, Library, encode  # noqa: E402
+from separator import EXPORT_FORMATS, TABS, ChangedElsewhere, Library, encode  # noqa: E402
 from share import ABOUT, Share  # noqa: E402
 from updates import version  # noqa: E402
 
@@ -92,15 +92,14 @@ class Handler(BaseHTTPRequestHandler):
             if file and file.exists():
                 return self.send_body(file.read_bytes(), "application/json")
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "lyrics":
-            if data := library.lyrics(parts[2]):
-                return self.reply(data)
+            return self.reply_edited(parts[2], "lyrics", lambda: library.lyrics(parts[2]))
         if path == "/api/tunings":
             import tab
             return self.reply({"tunings": {i: [{"id": k, "name": name, "tuning": t} for k, (name, t) in tunings.items()]
                                            for i, tunings in tab.TUNINGS.items()}, "max_capo": tab.MAX_CAPO})
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] in ("tab", "bass-tab"):
-            if data := library.tab(parts[2], "bass" if parts[3] == "bass-tab" else "guitar"):
-                return self.reply(data)
+            instrument = "bass" if parts[3] == "bass-tab" else "guitar"
+            return self.reply_edited(parts[2], TABS[instrument], lambda: library.tab(parts[2], instrument))
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "sections":
             try:
                 if (data := library.sections(parts[2])) is not None:
@@ -108,10 +107,21 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:  # 同期の途中などで読めない
                 return self.reply({"error": str(e)}, 503)
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "mixer" and library.folder(parts[2]):
-            return self.reply({"mixer": library.mixer(parts[2])})
+            error = library.mixer_error(parts[2])
+            return self.reply({"mixer": library.mixer(parts[2]), **({"error": error} if error else {})})
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "chords":
             if data := library.chords(parts[2]):
                 return self.reply(data)
+        self.reply({"error": "見つかりません"}, 404)
+
+    def reply_edited(self, song_id, kind, read):
+        """歌詞・タブ譜を返す。revision は、手直しを保存するときに送り返してもらい、その間に変わったかを見分ける。"""
+        revision = library.revision(song_id, kind)  # 先に求める（読む間に変わったら、保存のときに確かめることになる）
+        try:
+            if data := read():
+                return self.reply({**data, "revision": revision})
+        except ValueError as e:  # 同期の途中などで読めない
+            return self.reply({"error": str(e)}, 503)
         self.reply({"error": "見つかりません"}, 404)
 
     def send_audio(self, file):
@@ -220,9 +230,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"error": str(e)}, 400)
             if action == "lyrics":
                 try:
-                    if library.edit_lyrics(song_id, self.read_json().get("lines")):
+                    body = self.read_json()
+                    if library.edit_lyrics(song_id, body.get("lines"), body.get("revision")):
                         return self.reply({"ok": True})
-                except (AttributeError, ValueError) as e:
+                except ChangedElsewhere as e:
+                    return self.reply({"error": str(e), "revision": e.revision}, 409)
+                except (AttributeError, ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action == "sections":
                 try:
@@ -242,10 +255,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"ok": True})
             if action in ("edit-tab", "edit-bass-tab"):
                 try:
+                    body = self.read_json()
                     if library.edit_tab(song_id, "bass" if action == "edit-bass-tab" else "guitar",
-                                        self.read_json().get("notes")):
+                                        body.get("notes"), body.get("revision")):
                         return self.reply({"ok": True})
-                except (AttributeError, ValueError) as e:
+                except ChangedElsewhere as e:
+                    return self.reply({"error": str(e), "revision": e.revision}, 409)
+                except (AttributeError, ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action == "tab-tuning":
                 try:

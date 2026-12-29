@@ -1,4 +1,5 @@
 """楽曲ライブラリの管理と、Demucsによる分割・拍とコードの解析・歌詞の書き起こし・タブ譜の採譜ジョブの実行。"""
+import hashlib
 import json
 import os
 import platform
@@ -241,6 +242,27 @@ MAX_TAB_NOTES = 20000
 CHORD_SUFFIX = re.compile(r"(?:maj|min|dim|aug|sus|add|omit|alt|m|[0-9♭♯+\-ø°△(),])*")
 
 
+class ChangedElsewhere(ValueError):
+    """画面で開いたあとに、ほかのパソコンで変わっていた。revision は今の内容を表す値。"""
+    def __init__(self, revision):
+        super().__init__("ほかのパソコンで変更されています")
+        self.revision = revision
+
+
+def read_json(path, label, kind):
+    """曲のフォルダのファイルを読む。なければ None。同期の途中などで読めなければ ValueError
+    （「ない」とみなすと、次の保存で前の内容を消してしまう）。"""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, kind):
+            return data
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        pass
+    raise ValueError(f"{label}のファイル（{path.name}）を読めません。同期の途中なら、終わってからもう一度試してください")
+
+
 def clean_mixer(data):
     """ミキサーの値を確かめる。{ rate, key, tracks: { パート: { volume, pan, mute } } }"""
     try:
@@ -253,6 +275,15 @@ def clean_mixer(data):
             or not all(0 <= t["volume"] <= 1 and -1 <= t["pan"] <= 1 and type(t["mute"]) is bool for t in tracks.values())):
         raise ValueError("ミキサーの値が正しくありません")
     return {"rate": rate, "key": key, "tracks": tracks}
+
+
+def merge_mixer(current, base, new):
+    """new のうち、画面で開いたとき（base）から変えた値だけを、保存されている current に入れる。"""
+    pick = lambda now, was, value: {k: v if v != was[k] else now[k] for k, v in value.items()}
+    tracks = {stem: pick(current["tracks"][stem], base["tracks"][stem], t) if stem in current["tracks"] and stem in base["tracks"] else t
+              for stem, t in new["tracks"].items()}
+    top = ("rate", "key")
+    return {**pick(current, base, {k: new[k] for k in top}), "tracks": {**current["tracks"], **tracks}}
 
 
 def move_folder(source, target):
@@ -367,15 +398,39 @@ class Library:
             path = self.lyrics_path(song_id)
             if not path or not path.exists():
                 return None
-            edits = path.with_name("lyrics_edits.json")
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if edits.exists():
-                data["lines"] = json.loads(edits.read_text(encoding="utf-8"))
-            data["edited"] = edits.exists()
+            data = read_json(path, "歌詞", dict)
+            edits = self._read_edits(song_id, "lyrics")
+            if edits is not None:
+                data["lines"] = edits
+            data["edited"] = edits is not None
             return data
 
-    def edit_lyrics(self, song_id, lines):
-        """手で直した歌詞の全体を保存する。各行は { start, end, text }（秒）。"""
+    def _read_edits(self, song_id, kind):
+        """手直し（{kind}_edits.json）。直していなければ None、読めなければ ValueError。"""
+        return read_json(LIBRARY / song_id / f"{kind}_edits.json", "手直し", list)
+
+    def revision(self, song_id, kind):
+        """歌詞・タブ譜（kind は lyrics・tab・bass_tab）の、今の結果と手直しの内容を表す値。
+        画面で開いたあとに、ほかのパソコンで変わったかを見分けるのに使う。"""
+        digest = hashlib.sha256()
+        for name in (f"{kind}.json", f"{kind}_edits.json"):
+            try:
+                raw = (LIBRARY / song_id / name).read_bytes()
+            except OSError:
+                raw = None
+            digest.update(repr(raw).encode())
+        return digest.hexdigest()[:16]
+
+    def _check_edits(self, song_id, kind, revision):
+        """手直しを上書きしてよいか確かめる。今のファイルを読めないときと、revision（画面で開いたときの値）から
+        変わっているときは断る。revision が None なら、変わったかは見ない。"""
+        self._read_edits(song_id, kind)
+        now = self.revision(song_id, kind)
+        if revision is not None and revision != now:
+            raise ChangedElsewhere(now)
+
+    def edit_lyrics(self, song_id, lines, revision=None):
+        """手で直した歌詞の全体を保存する。各行は { start, end, text }（秒）。revision は _check_edits を参照。"""
         if not isinstance(lines, list) or len(lines) > 5000:
             raise ValueError("歌詞の値が正しくありません")
         clean = []
@@ -393,6 +448,7 @@ class Library:
             path = self.lyrics_path(song_id)
             if not path:
                 return False
+            self._check_edits(song_id, "lyrics", revision)
             self._write(path.with_name("lyrics_edits.json"), clean)
         return True
 
@@ -414,17 +470,7 @@ class Library:
             return self._read_sections(song_id)
 
     def _read_sections(self, song_id):
-        """同期の途中などで読めなければ ValueError。「0件」とみなすと、次の保存で前の区間を消してしまう。"""
-        try:
-            sections = json.loads((LIBRARY / song_id / "sections.json").read_text(encoding="utf-8"))
-            if isinstance(sections, list):
-                return sections
-        except FileNotFoundError:
-            return []  # まだ保存していない
-        except (OSError, ValueError):
-            pass
-        raise ValueError("保存した区間のファイル（sections.json）を読めません。"
-                         "同期の途中なら、終わってからもう一度試してください")
+        return read_json(LIBRARY / song_id / "sections.json", "保存した区間", list) or []
 
     def save_sections(self, song_id, sections):
         """区間の一覧の全体を保存する。"""
@@ -455,12 +501,31 @@ class Library:
         except (OSError, ValueError):
             return None
 
+    def _read_mixer(self, song_id):
+        return read_json(LIBRARY / song_id / "mixer.json", "音量や速度の設定", dict)
+
+    def mixer_error(self, song_id):
+        """mixer.json があるのに読めないときの説明。読めるか、なければ None。"""
+        try:
+            self._read_mixer(song_id)
+        except ValueError as e:
+            return str(e)
+
     def save_mixer(self, song_id, data):
-        data = clean_mixer(data)
+        """ミキサーの値を保存する。data に base（画面で最後に読み込んだか保存した値）があれば、そこから変えたところだけを、
+        保存されている内容に入れる（開いたあとに、ほかのパソコンの設定が届いていても消さない）。"""
+        new = clean_mixer(data)
+        base = clean_mixer(data["base"]) if "base" in data else None
         with self.lock:
             if song_id not in self.songs:
                 return False
-            self._write(LIBRARY / song_id / "mixer.json", data)
+            current = self._read_mixer(song_id)
+            if current is not None and base:
+                try:
+                    new = merge_mixer(clean_mixer(current), base, new)
+                except ValueError:
+                    pass  # 読めても値が使えない。今の画面の値で保存し直す
+            self._write(LIBRARY / song_id / "mixer.json", new)
         return True
 
     def tab_path(self, song_id, instrument="guitar"):
@@ -476,9 +541,8 @@ class Library:
             path = self.tab_path(song_id, instrument)
             if not path or not path.exists():
                 return None
-            data = json.loads(path.read_text(encoding="utf-8"))
-            edits = path.with_name(f"{TABS[instrument]}_edits.json")
-            notes = json.loads(edits.read_text(encoding="utf-8")) if edits.exists() else None
+            data = read_json(path, "タブ譜", dict)
+            notes = self._read_edits(song_id, TABS[instrument])
         data.pop("detected", None)  # 割り当て直し用。画面には要らない
         data.setdefault("tuning_name", "standard")  # 以前の版の結果はレギュラー・カポなし
         data.setdefault("capo", 0)
@@ -489,16 +553,16 @@ class Library:
             data["notes"] = [{**n, "edited": True} if key(n) not in original else n for n in notes]
         return data
 
-    def edit_tab(self, song_id, instrument, notes):
+    def edit_tab(self, song_id, instrument, notes, revision=None):
         """手で直したタブ譜の音符の全体を保存する。各音符は { start, end, string, fret }（秒、1弦が1）。
-        音の高さ（pitch）は、弦とフレットからこちらで計算する。"""
+        音の高さ（pitch）は、弦とフレットからこちらで計算する。revision は _check_edits を参照。"""
         if instrument not in TABS or not isinstance(notes, list) or len(notes) > MAX_TAB_NOTES:
             raise ValueError("タブ譜の値が正しくありません")
         with self.lock:
             path = self.tab_path(song_id, instrument)
             if not path or not path.exists():
                 return False
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = read_json(path, "タブ譜", dict)
             tuning, capo = data["tuning"], data.get("capo", 0)
             clean = []
             for note in notes:
@@ -516,6 +580,7 @@ class Library:
                               "pitch": tuning[len(tuning) - string] + capo + fret, "amplitude": round(amplitude, 3),
                               "string": string, "fret": fret})
             clean.sort(key=lambda n: (n["start"], n["string"]))
+            self._check_edits(song_id, TABS[instrument], revision)
             self._write(path.with_name(f"{TABS[instrument]}_edits.json"), clean)
         return True
 
