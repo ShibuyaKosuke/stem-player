@@ -492,6 +492,46 @@ class UiTest(unittest.TestCase):
         self.page.wait_for_function("sections.list?.length === 0")
         self.assertEqual(self.song_file("sections.json"), [])
 
+    def test_sections_while_syncing(self):
+        names = lambda: [s["name"] for s in self.song_file("sections.json")]
+        section = lambda name, start: {"name": name, "start": start, "end": start + 2}
+        path = separator.LIBRARY / SONG / "sections.json"
+        saved = json.dumps([section("イントロ", 0), section("サビ", 8)], ensure_ascii=False)
+        path.write_text(saved[:30], encoding="utf-8")  # 同期の途中で、読めない
+        self.open_song()
+        self.page.wait_for_function("document.querySelector('#section').textContent.includes('読めません')")
+        self.assertTrue(self.page.is_disabled("#section"), "読めない間は、保存できない")
+        self.assertIn("sections.json", self.page.get_attribute("#section", "title"))
+        self.assertFalse(self.js("menuState().items.section.can"))
+        path.write_text(saved, encoding="utf-8")  # 同期が終わると、開き直さなくても出る
+        self.page.wait_for_function("sections.list?.length === 2")
+        self.assertNotIn("sections.json", self.page.get_attribute("#section", "title"))
+
+        self.js("setLoopBars(1, 1)")  # 2〜4秒
+        path.write_text(saved[:30], encoding="utf-8")  # 開いたあとで読めなくなった
+        self.page.select_option("#section", "save")
+        self.page.fill("#name-first", "Aメロ")
+        self.page.click("#name-form .primary")
+        self.page.wait_for_function("document.querySelector('#name-error').textContent.includes('sections.json')")
+        self.assertEqual(path.read_text(encoding="utf-8"), saved[:30], "上書きしない")
+        path.write_text(json.dumps([*json.loads(saved), section("別のパソコン", 12)]), encoding="utf-8")
+        self.page.click("#name-form .primary")  # 名前を入れ直さなくても、もう一度保存できる
+        self.page.wait_for_selector("#name-dialog[open]", state="detached")
+        self.assertEqual(names(), ["イントロ", "Aメロ", "サビ", "別のパソコン"], "あとから届いた区間も残る")
+        self.assertEqual(self.js("sections.list.map(s => s.name)"), names())
+
+        self.page.select_option("#section", "manage")
+        path.write_text(json.dumps([s for s in self.song_file("sections.json") if s["name"] != "イントロ"]
+                                   + [section("アウトロ", 14)]), encoding="utf-8")
+        self.page.click("#sections-list li:has-text('サビ') button:has-text('削除')")
+        self.page.wait_for_function("sections.list.length === 3")
+        self.assertEqual(names(), ["Aメロ", "別のパソコン", "アウトロ"], "選んだ区間だけを消す")
+        path.write_text(json.dumps([section("アウトロ", 14)]), encoding="utf-8")
+        self.page.click("#sections-list li:has-text('Aメロ') button:has-text('削除')")
+        self.page.wait_for_function("document.querySelector('#sections-error').textContent.includes('ほかのパソコン')")
+        self.assertEqual(self.js("sections.list.map(s => s.name)"), ["アウトロ"], "最新の一覧を出し直す")
+        self.assertEqual(names(), ["アウトロ"])
+
     def test_click_and_count_in(self):
         self.open_song()
         self.js("window.sent = []; const send = player.send.bind(player); "

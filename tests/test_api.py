@@ -201,6 +201,21 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.post("/api/songs/nothing/sections", {"sections": []})[0], 404)
         self.assertEqual(self.get("/api/songs/nothing/sections")[0], 404)
 
+    def test_sections_that_cannot_be_read_or_saved(self):
+        url, path = f"/api/songs/{SONG}/sections", separator.LIBRARY / SONG / "sections.json"
+        path.write_text('[{"name": "サ', encoding="utf-8")  # 同期の途中
+        status, data = self.get(url)[:2]
+        self.assertEqual(status, 503)
+        self.assertIn("sections.json", data["error"])
+        status, data = self.post(url, {"sections": []})[:2]
+        self.assertEqual(status, 400)
+        self.assertIn("sections.json", data["error"])
+        path.unlink()
+        with mock.patch.object(self.library, "_write", side_effect=OSError(28, "No space left on device")):
+            status, data = self.post(url, {"sections": []})[:2]
+        self.assertEqual(status, 400)
+        self.assertIn("No space left on device", data["error"], "保存できなかった理由を画面に出せる")
+
     def test_mixer(self):
         path = f"/api/songs/{SONG}/mixer"
         self.assertEqual(self.get(path)[1], {"mixer": None}, "保存していなければ初期値で開く")
