@@ -46,6 +46,8 @@ main { min-width:0; min-height:0; display:grid; grid-template:minmax(0,1fr) / mi
 /* 歌詞欄などの表示 / 非表示にかかわらず、#lanesだけが伸縮・スクロールし、footerは常に下端に残る */
 #mixer { display:flex; flex-direction:column; min-height:0; min-width:0; }
 #mixer > * { flex:none; }
+#mixer-error { margin:0; padding:0 20px 10px; color:#ff9a8c; font-size:12px; }
+#mixer-error:empty { display:none; }
 header { display:flex; align-items:center; gap:8px; padding:14px 20px; }
 h1 { font-size:17px; font-weight:600; margin:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #mixer > #lanes { flex:1 1 0; min-height:0; }

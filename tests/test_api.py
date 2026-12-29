@@ -216,6 +216,31 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("No space left on device", data["error"], "保存できなかった理由を画面に出せる")
 
+    def test_edited_on_another_computer(self):
+        folder = separator.LIBRARY / SONG
+        for path, edit, file, body, theirs in (
+                ("lyrics", "lyrics", "lyrics_edits.json", {"lines": [{"start": 1, "end": 2, "text": "こちら"}]},
+                 [{"start": 1, "end": 2, "text": "あちら"}]),
+                ("tab", "edit-tab", "tab_edits.json", {"notes": [{"start": 1, "end": 2, "string": 2, "fret": 3}]}, [])):
+            with self.subTest(path=path):
+                url, save = f"/api/songs/{SONG}/{path}", f"/api/songs/{SONG}/{edit}"
+                opened = self.get(url)[1]["revision"]
+                (folder / file).write_text(json.dumps(theirs), encoding="utf-8")
+                status, data = self.post(save, {**body, "revision": opened})[:2]
+                self.assertEqual((status, data["revision"]), (409, self.get(url)[1]["revision"]))
+                self.assertEqual(json.loads((folder / file).read_text(encoding="utf-8")), theirs, "上書きしない")
+                self.assertEqual(self.post(save, {**body, "revision": data["revision"]})[0], 200, "確かめたあとは上書きできる")
+                (folder / file).write_text("[{", encoding="utf-8")  # 同期の途中
+                status, data = self.get(url)[:2]
+                self.assertEqual(status, 503)
+                self.assertIn(file, data["error"])
+                self.assertEqual(self.post(save, {**body, "revision": opened})[0], 400)
+                with mock.patch.object(self.library, "_write", side_effect=OSError(28, "No space left on device")):
+                    (folder / file).unlink()
+                    status, data = self.post(save, body)[:2]
+                self.assertEqual(status, 400)
+                self.assertIn("No space left on device", data["error"])
+
     def test_mixer(self):
         path = f"/api/songs/{SONG}/mixer"
         self.assertEqual(self.get(path)[1], {"mixer": None}, "保存していなければ初期値で開く")
@@ -230,7 +255,10 @@ class ApiTest(unittest.TestCase):
                 self.assertEqual(self.post(path, bad)[0], 400)
         self.assertEqual(self.get(path)[1], {"mixer": good}, "正しくない値では変えない")
         (separator.LIBRARY / SONG / "mixer.json").write_text("{", encoding="utf-8")
-        self.assertEqual(self.get(path)[1], {"mixer": None}, "読めなければ初期値で開く")
+        data = self.get(path)[1]
+        self.assertIsNone(data["mixer"], "読めなければ初期値で開く")
+        self.assertIn("mixer.json", data["error"])
+        self.assertEqual(self.post(path, {**good, "base": good})[0], 400, "上書きしない")
         self.assertEqual(self.get("/api/songs/nothing/mixer")[0], 404)
         self.assertEqual(self.post("/api/songs/nothing/mixer", good)[0], 404)
 

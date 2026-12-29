@@ -378,6 +378,36 @@ class UiTest(unittest.TestCase):
         self.assertTrue(3 <= saved[1]["start"] < 9)
         self.assertEqual(set(saved[1]), {"start", "end", "text"})
 
+    def test_lyrics_edited_on_another_computer(self):
+        edits = separator.LIBRARY / SONG / "lyrics_edits.json"
+        theirs = [{"start": 1.0, "end": 3.0, "text": "ほかのパソコンで直した"}]
+        edits.write_text("[{", encoding="utf-8")  # 同期の途中
+        self.open_song()
+        self.page.wait_for_function("document.querySelector('#lyrics-note').textContent.includes('lyrics_edits.json')")
+        self.assertTrue(self.page.is_hidden("#lyrics-all"), "読めない間は直せない")
+        edits.unlink()
+        self.page.click("#lyrics-all")
+        self.page.click("#lyrics-edit")
+        self.page.fill("#lyrics-editor li:first-child input", "こちらで直した")
+        edits.write_text(json.dumps(theirs), encoding="utf-8")
+        self.js("void (window.confirm = m => { (window.asked ??= []).push(m); return asked.length > 1; })")
+        self.page.click("#lyrics-save")
+        self.page.wait_for_function("document.querySelector('#lyrics-error').textContent.includes('保存していません')")
+        self.assertIn("ほかのパソコン", self.js("asked[0]"))
+        self.assertEqual(self.song_file("lyrics_edits.json"), theirs, "断ると、上書きしない")
+        self.assertEqual(self.page.input_value("#lyrics-editor li:first-child input"), "こちらで直した", "直した内容は残る")
+        self.page.click("#lyrics-save")  # もう一度保存し、今度は上書きする
+        self.page.wait_for_function("lyrics.data.edited && !lyrics.draft")
+        self.assertEqual(self.song_file("lyrics_edits.json")[0]["text"], "こちらで直した")
+
+        self.page.click("#lyrics-edit")
+        edits.write_text(json.dumps(theirs), encoding="utf-8")
+        self.js("void (window.confirm = m => !m.includes('ほかのパソコン'))")
+        self.page.click("#lyrics-save")
+        self.page.wait_for_function("document.querySelector('#lyrics-error').textContent.includes('保存していません')")
+        self.page.click("#lyrics-cancel")
+        self.page.wait_for_function("lyrics.data?.lines[0].text === 'ほかのパソコンで直した'")  # やめると、届いた内容を出す
+
     def test_cancel_transcription(self):
         self.open_song()
         self.page.wait_for_selector("#lyrics-all")
@@ -444,6 +474,32 @@ class UiTest(unittest.TestCase):
         check()
         self.page.dblclick("[data-stem=drums] .volume")
         self.assertEqual(self.js("player.tracks.find(t => t.stem === 'drums').volume"), 1)
+
+    def test_mixer_while_syncing(self):
+        path = separator.LIBRARY / SONG / "mixer.json"
+        track = lambda volume: {"volume": volume, "pan": 0, "mute": False}
+        good = json.dumps({"rate": 0.8, "key": 2, "tracks": {s: track(0.5) for s in fixture.STEMS}})
+        volume = lambda stem: self.js(f"player.tracks.find(t => t.stem === '{stem}').volume")
+        path.write_text(good[:30], encoding="utf-8")  # 同期の途中で、読めない
+        self.open_song()
+        self.page.wait_for_function("document.querySelector('#mixer-error').textContent.includes('初期値で開いています')")
+        self.assertIn("mixer.json", self.page.get_attribute("#mixer-error", "title"))
+        self.assertEqual(volume("drums"), 1, "初期値で開く")
+        path.write_text(good, encoding="utf-8")  # 何も変えていなければ、同期が終わると読み込む
+        self.page.wait_for_function("player.rate === 0.8 && player.key === 2")
+        self.assertEqual((volume("drums"), self.text("#speed-value"), self.text("#mixer-error")), (0.5, "80%", ""))
+        self.assertEqual(path.read_text(encoding="utf-8"), good, "読み込んだだけでは保存しない")
+
+        path.write_text(good[:30], encoding="utf-8")
+        self.page.fill("[data-stem=drums] .volume", "0.4")
+        self.page.wait_for_function("document.querySelector('#mixer-error').textContent.includes('まだ保存できていません')")
+        self.assertEqual(path.read_text(encoding="utf-8"), good[:30], "上書きしない")
+        theirs = json.loads(good)
+        theirs["tracks"]["bass"]["volume"] = 0.2  # ほかのパソコンで変えたものが届いた
+        path.write_text(json.dumps(theirs), encoding="utf-8")
+        self.page.wait_for_function("document.querySelector('#mixer-error').textContent === ''")
+        theirs["tracks"]["drums"]["volume"] = 0.4
+        self.assertEqual(self.song_file("mixer.json"), theirs, "変えたところだけを、あとから保存する")
 
     def test_reorder_lanes(self):
         self.open_song()
@@ -590,6 +646,25 @@ class UiTest(unittest.TestCase):
         self.page.click("#tab-revert")
         self.page.wait_for_function("!tab.editing && tab.data && !tab.data.edited")
         self.assertIsNone(self.song_file("tab_edits.json"))
+
+    def test_tab_edited_on_another_computer(self):
+        edits = separator.LIBRARY / SONG / "tab_edits.json"
+        theirs = [{"start": 0, "end": 1, "pitch": 69, "amplitude": 0.5, "string": 1, "fret": 5}]
+        edits.write_text("[{", encoding="utf-8")  # 同期の途中
+        self.open_song()
+        self.page.wait_for_function("document.querySelector('#tab-note').textContent.includes('tab_edits.json')")
+        self.assertTrue(self.page.is_hidden("#tab-edit"), "読めない間は直せない")
+        edits.unlink()
+        self.page.click("#tab-edit")
+        self.page.keyboard.press("Delete")
+        edits.write_text(json.dumps(theirs), encoding="utf-8")
+        self.js("void (window.confirm = m => !m.includes('ほかのパソコン'))")
+        self.page.click("#tab-save")
+        self.page.wait_for_function("document.querySelector('#tab-error').textContent.includes('保存していません')")
+        self.assertEqual(self.song_file("tab_edits.json"), theirs, "上書きしない")
+        self.assertTrue(self.js("!!tab.editing"), "直した内容は残る")
+        self.page.click("#tab-cancel")
+        self.page.wait_for_function("tab.data?.notes.length === 1 && tab.data.notes[0].fret === 5")  # やめると、届いた内容を出す
 
     def test_tab_edit_leave_asks(self):
         self.open_song()

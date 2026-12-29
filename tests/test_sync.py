@@ -59,6 +59,97 @@ class Base(unittest.TestCase):
         return mock.patch.object(separator.os, "rename", side_effect=OSError(18, "Cross-device link"))
 
 
+class EditedElsewhereTest(Base):
+    """同じ曲をほかのパソコンでも直したとき、画面の古い内容で上書きして消さない。"""
+    LINES = [{"start": 0.0, "end": 1.0, "text": "書き起こしのまま"}]
+    THEIRS = [{"start": 0.0, "end": 1.0, "text": "ほかのパソコンで直した"}]
+    MIXER = {"rate": 0.8, "key": 2, "tracks": {"vocals": {"volume": 0.5, "pan": 0.0, "mute": False},
+                                              "drums": {"volume": 0.3, "pan": -0.5, "mute": True}}}
+    INITIAL = {"rate": 1.0, "key": 0, "tracks": {s: {"volume": 1.0, "pan": 0.0, "mute": False} for s in ("vocals", "drums")}}
+
+    def setUp(self):
+        super().setUp()
+        self.folder = write_song(self.library, "song1", lyrics="done", tab="done")
+        self.put("lyrics.json", {"language": "ja", "lines": self.LINES})
+        self.put("tab.json", {"tuning": [40, 45, 50, 55, 59, 64], "notes": []})
+        self.lib = self.library_for("pc-a")
+
+    def put(self, name, data):
+        (self.folder / name).write_text(data if isinstance(data, str) else json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def read(self, name):
+        return json.loads((self.folder / name).read_text(encoding="utf-8"))
+
+    def test_edits(self):
+        note = lambda fret: {"start": 0.0, "end": 1.0, "pitch": 64 + fret, "amplitude": 0.5, "string": 1, "fret": fret}
+        for kind, theirs, mine, save in (
+                ("lyrics", self.THEIRS, self.LINES, lambda *a: self.lib.edit_lyrics("song1", self.LINES, *a)),
+                ("tab", [note(5)], [note(3)], lambda *a: self.lib.edit_tab("song1", "guitar", [note(3)], *a))):
+            with self.subTest(kind=kind):
+                name = f"{kind}_edits.json"
+                opened = self.lib.revision("song1", kind)  # 画面で開いた
+                self.put(name, theirs)  # そのあと、ほかのパソコンの手直しが届いた
+                with self.assertRaises(separator.ChangedElsewhere) as caught:
+                    save(opened)
+                self.assertEqual(self.read(name), theirs, "黙って上書きしない")
+                self.assertTrue(save(caught.exception.revision), "確かめたうえでなら、上書きできる")
+                self.assertEqual(self.read(name), mine)
+                now, good = self.lib.revision("song1", kind), (self.folder / name).read_text(encoding="utf-8")
+                for broken in ('[{"start": 0', ""):  # 同期の途中
+                    self.put(name, broken)
+                    for revision in (now, self.lib.revision("song1", kind), None):
+                        with self.assertRaisesRegex(ValueError, name):
+                            save(revision)
+                    self.assertEqual((self.folder / name).read_text(encoding="utf-8"), broken, "上書きしない")
+                    with self.assertRaisesRegex(ValueError, name):  # 「直していない」とはみなさない
+                        self.lib.lyrics("song1") if kind == "lyrics" else self.lib.tab("song1")
+                self.put(name, good)
+                self.assertTrue(save(now), "同期が終われば、保存できる")
+
+    def test_result_made_again_elsewhere(self):
+        """直している間に、ほかのパソコンで書き起こし直された。"""
+        opened = self.lib.revision("song1", "lyrics")
+        self.put("lyrics.json", {"language": "ja", "lines": self.THEIRS})
+        with self.assertRaises(separator.ChangedElsewhere):
+            self.lib.edit_lyrics("song1", self.LINES, opened)
+        self.assertFalse((self.folder / "lyrics_edits.json").exists())
+
+    def changed(self, **tracks):
+        """初期値から、一部のパートだけを変えた状態。"""
+        return {**self.INITIAL, "tracks": {s: {**t, **tracks.get(s, {})} for s, t in self.INITIAL["tracks"].items()}}
+
+    def test_mixer_that_arrived_later(self):
+        self.put("mixer.json", self.MIXER)  # 初期値で開いたあとで届いた
+        mine = {**self.changed(vocals={"volume": 0.9}), "key": 1}
+        self.assertTrue(self.lib.save_mixer("song1", {**mine, "base": self.INITIAL}))
+        expected = json.loads(json.dumps(self.MIXER))
+        expected["tracks"]["vocals"]["volume"], expected["key"] = 0.9, 1
+        self.assertEqual(self.read("mixer.json"), expected, "変えたところだけを変える")
+
+    def test_mixer_without_a_file(self):
+        mine = self.changed(drums={"mute": True})
+        self.assertTrue(self.lib.save_mixer("song1", {**mine, "base": self.INITIAL}))
+        self.assertEqual(self.read("mixer.json"), mine)
+        self.put("mixer.json", {**self.MIXER, "tracks": {"vocals": self.MIXER["tracks"]["vocals"]}})  # パートが足りない
+        self.assertTrue(self.lib.save_mixer("song1", {**mine, "base": self.INITIAL}))
+        self.assertEqual(self.read("mixer.json")["tracks"], {"vocals": self.MIXER["tracks"]["vocals"], "drums": mine["tracks"]["drums"]})
+
+    def test_unreadable_mixer_is_not_overwritten(self):
+        good = json.dumps(self.MIXER)
+        for broken in (good[:30], ""):
+            self.put("mixer.json", broken)
+            self.assertIsNone(self.lib.mixer("song1"), "初期値で開く")
+            self.assertIn("mixer.json", self.lib.mixer_error("song1"))
+            for data in (self.INITIAL, {**self.INITIAL, "base": self.INITIAL}):
+                with self.assertRaisesRegex(ValueError, "mixer.json"):
+                    self.lib.save_mixer("song1", data)
+            self.assertEqual((self.folder / "mixer.json").read_text(encoding="utf-8"), broken, "上書きしない")
+        self.put("mixer.json", {**self.MIXER, "rate": 9})  # 読めるが、値が使えない（同期の途中ではない）
+        self.assertIsNone(self.lib.mixer_error("song1"))
+        self.assertTrue(self.lib.save_mixer("song1", {**self.INITIAL, "base": self.INITIAL}), "保存し直せる")
+        self.assertEqual(self.lib.mixer("song1"), self.INITIAL)
+
+
 class UnavailableTest(Base):
     def test_starts_without_the_disk_and_recovers(self):
         disk = self.root / "disk"  # 外した外付けディスク

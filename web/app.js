@@ -9,8 +9,21 @@ const MODELS = { htdemucs: '4パート', htdemucs_ft: '4パート高音質', htd
 async function api(path, options = {}, base = '/api/songs') {
   const res = await fetch(base + path, { ...options, headers: { 'X-Stem-Player': '1' } });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || '通信に失敗しました');
+  if (!res.ok) throw Object.assign(new Error(data.error || '通信に失敗しました'), { revision: data.revision });
   return data;
+}
+/** 手直しの全体を保存する。editing.revision は、直し始めたときの内容を表す値。そのあとほかのパソコンで変わっていたら、
+   上書きしてよいか確かめる。やめたら、直した内容を残したまま、エラーとして知らせる。 */
+async function saveEdits(path, editing, body) {
+  const send = revision => api(path, { method: 'POST', body: JSON.stringify({ ...body, revision }) });
+  try { await send(editing.revision); } catch (e) {
+    if (!e.revision) throw e;
+    if (!confirm('直している間に、ほかのパソコンで変更されました。ほかのパソコンでの変更を消して、今の内容で保存しますか？')) {
+      editing.stale = true; // 直すのをやめたら、届いた内容を読み直す
+      throw new Error('保存していません。直すのをやめると、ほかのパソコンでの変更を表示します');
+    }
+    await send(e.revision);
+  }
 }
 const post = (id, action) => api(`/${id}/${action}`, { method: 'POST' });
 // 中身を書き換えると、WebKitでは押している途中のボタンのclickが消える。変化したときだけ更新する
@@ -88,7 +101,8 @@ const player = {
   unload() {
     if (!this.tracks.length) return;
     saveMixer(); // 動かした直後に曲を切り替えても残す
-    mixer.songId = null;
+    mixer.song = null;
+    setText('mixer-error', '');
     this.playing = false;
     this.count = 0;
     this.send('load', { stems: [], onsets: new Uint8Array(0), length: 0 }); // メモリを解放する
@@ -108,25 +122,69 @@ const player = {
 
 /* ---------- 曲ごとのミキサーの保存 ----------
    速度・キーと、パートの音量・パン・ミュートを曲ごとに覚える。ソロは一時的に聴くためのものなので、保存しない。 */
-const mixer = { songId: null, saved: '', timer: 0, queue: Promise.resolve() }; // songId: 保存先の曲（読み込み中はnull）
+// song: 保存先の曲（読み込み中はnull）。{ id, saved: 最後に読み込んだか保存した状態, sent: 最後に送った状態, error: 読めないか、保存できない理由 }
+const mixer = { song: null, timer: 0, queue: Promise.resolve() };
 
 const mixerState = () => JSON.stringify({ rate: player.rate, key: player.key,
   tracks: Object.fromEntries(player.tracks.map(({ stem, volume, pan, mute }) => [stem, { volume, pan, mute }])) });
 
 /** つまみを動かしている間は、止まるまで待ってから保存する。 */
 function mixerChanged() {
-  if (!mixer.songId) return;
+  if (!mixer.song) return;
   clearTimeout(mixer.timer);
   mixer.timer = setTimeout(saveMixer, 300);
 }
 
 function saveMixer() {
   clearTimeout(mixer.timer);
-  const { songId } = mixer, body = songId && mixerState();
-  if (!songId || body === mixer.saved) return;
-  mixer.saved = body;
-  mixer.queue = mixer.queue.then(() => api(`/${songId}/mixer`, { method: 'POST', body, keepalive: true }))
-    .catch(() => { if (mixer.songId === songId) mixer.saved = ''; }); // 次に変えたときに、もう一度保存する
+  const { song } = mixer, state = song && mixerState();
+  if (!song || state === (song.sent ?? song.saved)) return;
+  song.sent = state;
+  mixer.queue = mixer.queue.then(async () => {
+    // 最後の状態から変えたところだけを、サーバーが保存する。あとから届いた、ほかのパソコンの設定を消さない
+    const body = JSON.stringify({ ...JSON.parse(state), base: JSON.parse(song.saved) });
+    try {
+      await api(`/${song.id}/mixer`, { method: 'POST', body, keepalive: true });
+      song.saved = state;
+      showMixerError(song, '');
+    } catch (e) {
+      song.sent = null; // 次の更新で再試行する
+      showMixerError(song, e.message);
+    }
+  });
+}
+
+function showMixerError(song, error) {
+  song.error = error;
+  if (mixer.song !== song) return;
+  $('mixer-error').title = error;
+  setText('mixer-error', !error ? '' : mixerState() === song.saved
+    ? '保存した音量や速度を読めないので、初期値で開いています。同期の途中なら、終わると自動で読み込みます。'
+    : '音量や速度の変更を、まだ保存できていません。自動で試し直しています。');
+}
+
+/** 設定を読めないか保存できない間、くり返し試す。何も変えていなければ読み込み、変えていれば保存する。 */
+async function syncMixer() {
+  const { song } = mixer;
+  if (!song?.error) return;
+  if (mixerState() !== song.saved) return saveMixer();
+  try {
+    const { mixer: saved, error } = await api(`/${song.id}/mixer`);
+    if (mixer.song !== song || error || mixerState() !== song.saved) return;
+    if (saved) restoreMixer(saved);
+    song.saved = song.sent = mixerState();
+    showMixerError(song, '');
+  } catch { /* 次の更新で再試行する */ }
+}
+
+/** 保存した速度・キーと、パートの音量・パン・ミュートにする。savedがnullなら速度とキーを初期値にする。 */
+function restoreMixer(saved) {
+  for (const track of player.tracks) if (saved?.tracks[track.stem]) track.restore(saved.tracks[track.stem]);
+  player.setRate(saved?.rate ?? 1); // 前の曲の速度とキーは引き継がない
+  player.setKey(saved?.key ?? 0);
+  showTempo();
+  showKey();
+  player.mix();
 }
 
 /** 打音などのアタックがある場所を256サンプルごとに印す。速度変更のつなぎ目を避けるのに使う。 */
@@ -410,7 +468,7 @@ async function saveChord(mode) {
 /** 書き起こし・採譜を中止できる状態か。ほかのパソコンで行っているものは止められない。 */
 const canCancel = (song, state) => ['queued', 'processing'].includes(state) && !song.elsewhere;
 
-const lyrics = { songId: null, data: null, shown: null, hidden: false, draft: null }; // hiddenは曲を切り替えても引き継ぐ。draftは直している途中の行
+const lyrics = { songId: null, data: null, error: '', shown: null, hidden: false, draft: null }; // hiddenは曲を切り替えても引き継ぐ。draftは直している途中の行
 
 /** 再生位置の行（歌い始めた最後の行）の番号。まだ1行目より前なら-1。 */
 const lyricIndex = t => lyrics.data ? lyrics.data.lines.findLastIndex(l => l.start <= t + 0.1) : -1;
@@ -419,7 +477,7 @@ const lyricIndex = t => lyrics.data ? lyrics.data.lines.findLastIndex(l => l.sta
 async function syncLyrics() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
-  if (lyrics.songId !== song.id) { lyrics.songId = song.id; lyrics.data = null; lyrics.shown = null; lyrics.draft = null; $('paste-dialog').close(); $('lyrics-dialog').close(); }
+  if (lyrics.songId !== song.id) { lyrics.songId = song.id; lyrics.data = null; lyrics.error = ''; lyrics.shown = null; lyrics.draft = null; $('paste-dialog').close(); $('lyrics-dialog').close(); }
   if (song.lyrics !== 'done') lyrics.data = null;
   const state = song.lyrics;
   $('transcribe').hidden = state != null || !song.stems.includes('vocals');
@@ -434,14 +492,14 @@ async function syncLyrics() {
     processing: song.lyrics_progress ? `歌詞を書き起こしています… ${song.lyrics_progress}%`
       : '歌詞を書き起こす準備をしています。初回はモデル（約1.6GB）をダウンロードするため時間がかかります。',
     error: `歌詞を書き起こせませんでした${song.lyrics_error ? `（${song.lyrics_error}）` : ''}`,
-    done: song.lyrics_error ? `書き起こし直せなかったので、前の歌詞です（${song.lyrics_error}）`
-      : lyrics.data && !lyrics.data.lines.length ? '歌詞を聞き取れませんでした。' : '',
+    done: !lyrics.data ? lyrics.error : song.lyrics_error ? `書き起こし直せなかったので、前の歌詞です（${song.lyrics_error}）`
+      : !lyrics.data.lines.length ? '歌詞を聞き取れませんでした。' : '',
   }[state] ?? '');
   if (state === 'done' && !lyrics.data) {
     try {
       const data = await api(`/${song.id}/lyrics`);
-      if (lyrics.songId === song.id && !lyrics.data) { lyrics.data = data; lyrics.shown = null; syncLyrics(); }
-    } catch { /* 次回の更新で再試行する */ }
+      if (lyrics.songId === song.id && !lyrics.data) { lyrics.data = data; lyrics.error = ''; lyrics.shown = null; syncLyrics(); }
+    } catch (e) { if (lyrics.songId === song.id) lyrics.error = e.message; } // 次回の更新で再試行する
   }
 }
 
@@ -462,7 +520,7 @@ function showLyrics() {
 
 function editLyrics(focus = null) {
   lyrics.draft = lyrics.data.lines.map(l => ({ ...l }));
-  lyrics.editing = { songId: lyrics.songId };
+  lyrics.editing = { songId: lyrics.songId, revision: lyrics.data.revision };
   setText('lyrics-error', '');
   setText('lyrics-fit', '');
   $('lyrics-revert').hidden = !lyrics.data.edited;
@@ -555,7 +613,7 @@ function stopEditingLyrics() {
 async function saveLyrics() {
   const { songId } = lyrics.editing;
   try {
-    await api(`/${songId}/lyrics`, { method: 'POST', body: JSON.stringify({ lines: lyrics.draft }) });
+    await saveEdits(`/${songId}/lyrics`, lyrics.editing, { lines: lyrics.draft });
   } catch (e) { setText('lyrics-error', e.message); return; }
   stopEditingLyrics();
   await reloadLyrics(songId);
@@ -585,7 +643,9 @@ function leaveLyricsEditor() {
   if (!lyrics.draft) return true;
   const changed = JSON.stringify(lyrics.draft) !== JSON.stringify(lyrics.data.lines);
   if (changed && !confirm('直した歌詞を保存せずに閉じますか？')) return false;
+  const { songId, stale } = lyrics.editing;
   stopEditingLyrics();
+  if (stale) reloadLyrics(songId);
   return true;
 }
 
@@ -617,7 +677,8 @@ async function transcribe() {
 /* ---------- タブ譜 ----------
    tab.py が採譜した音符を、2小節ずつのタブ譜に描く。再生位置を追いかけ、鳴っている音を目立たせる。 */
 // open: 欄を出すか（nullなら、採譜を始めた楽器があれば出す）。openとinstrumentは曲を切り替えても引き継ぐ
-const tab = { songId: null, instrument: 'guitar', open: null, loaded: {}, data: null, page: null };
+// errorは、読めない理由（同期の途中など）
+const tab = { songId: null, instrument: 'guitar', open: null, loaded: {}, error: '', data: null, page: null };
 // 楽器ごとの、曲の情報のキー・APIの名前・表示名
 const TAB_KINDS = {
   guitar: { field: 'tab', path: 'tab', label: 'ギター', frets: 22 },
@@ -675,7 +736,7 @@ async function syncTab() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
   if (tab.editing && tab.editing.songId !== song.id) stopTabEdit();
-  if (tab.songId !== song.id) { tab.songId = song.id; tab.loaded = {}; tab.page = null; $('tab-notes').replaceChildren(); }
+  if (tab.songId !== song.id) { tab.songId = song.id; tab.loaded = {}; tab.error = ''; tab.page = null; $('tab-notes').replaceChildren(); }
   const available = Object.keys(TAB_KINDS).filter(i => song.stems.includes(i));
   $('tab-toggle').hidden = !available.length;
   if (!available.length) { $('tab').hidden = true; tab.data = null; return; }
@@ -712,20 +773,21 @@ async function syncTab() {
     queued: `${label}のタブ譜の採譜を待っています…`,
     processing: `${label}の音を聞き取っています… ${song[`${field}_progress`] ?? 0}%`,
     error: `${label}のタブ譜を作れませんでした${error ? `（${error}）` : ''}`,
-    done: !data ? '' : error ? `採譜し直せなかったので、前のタブ譜です（${error}）` : !data.notes.length ? (data.edited ? `${label}の音をすべて消しました。` : `${label}の音を聞き取れませんでした。`)
+    done: !data ? tab.error : error ? `採譜し直せなかったので、前のタブ譜です（${error}）` : !data.notes.length ? (data.edited ? `${label}の音をすべて消しました。` : `${label}の音を聞き取れませんでした。`)
       : `${data.edited ? '手で直したタブ譜です。' : '自動の採譜です。間違いもあります。'}${tuningNote(data)}${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
   }[state] ?? '');
   if (state === 'done' && !data) {
     try {
       const loaded = await api(`/${song.id}/${path}`);
-      if (tab.songId === song.id && !tab.loaded[instrument]) { tab.loaded[instrument] = loaded; syncTab(); }
-    } catch { /* 次回の更新で再試行する */ }
+      if (tab.songId === song.id && !tab.loaded[instrument]) { tab.loaded[instrument] = loaded; tab.error = ''; syncTab(); }
+    } catch (e) { if (tab.songId === song.id) tab.error = e.message; } // 次回の更新で再試行する
   }
 }
 
 function chooseTab(instrument) {
   if (instrument === tab.instrument || !leaveTabEditor()) return;
   tab.instrument = instrument;
+  tab.error = '';
   tab.page = null; // 読み上げ用の一覧を作り直させる
   $('tab-notes').replaceChildren();
   syncTab();
@@ -849,7 +911,7 @@ function startTabEdit() {
   const page = tabPage(player.position);
   // 採譜の結果のままの音。直したあと元と同じになった音は、直した音として扱わない
   const original = new Set(tab.data.notes.filter(n => !n.edited).map(tabKey));
-  tab.editing = { songId: tab.songId, instrument: tab.instrument, draft, saved: JSON.stringify(draft),
+  tab.editing = { songId: tab.songId, instrument: tab.instrument, revision: tab.data.revision, draft, saved: JSON.stringify(draft),
     history: [], page, selected: null, listed: false, digits: null, original };
   $('tab').classList.add('is-editing');
   $('tab-editor').hidden = false;
@@ -885,6 +947,7 @@ const tabChanged = () => tab.editing && JSON.stringify(tab.editing.draft) !== ta
 function leaveTabEditor() {
   if (!tab.editing) return true;
   if (tabChanged() && !confirm('直したタブ譜を保存せずにやめますか？')) return false;
+  if (tab.editing.stale) delete tab.loaded[tab.editing.instrument];
   stopTabEdit();
   return true;
 }
@@ -1031,7 +1094,7 @@ async function saveTab() {
   const { songId, instrument, draft } = tab.editing;
   const notes = draft.map(({ start, end, string, fret, amplitude }) => ({ start, end, string, fret, amplitude: amplitude ?? 0.5 }));
   try {
-    await api(`/${songId}/edit-${TAB_KINDS[instrument].path}`, { method: 'POST', body: JSON.stringify({ notes }) });
+    await saveEdits(`/${songId}/edit-${TAB_KINDS[instrument].path}`, tab.editing, { notes });
   } catch (e) { setText('tab-error', e.message); return; }
   delete tab.loaded[instrument];
   stopTabEdit();
@@ -1821,7 +1884,7 @@ async function refresh() {
     const list = await api('');
     unavailable = list.length ? null : (await api('/library', {}, '/api')).unavailable;
     songs = list;
-    render(); syncBars(); syncChords(); syncLyrics(); syncTab(); syncSections(); syncSetlists();
+    render(); syncBars(); syncChords(); syncLyrics(); syncTab(); syncSections(); syncMixer(); syncSetlists();
   } catch { /* 次回の更新で復帰する */ }
 }
 async function act(id, action) {
@@ -2205,11 +2268,11 @@ async function load(song) {
   const key = shown;
   say('ステムを読み込んでいます…');
   const stems = [];
-  let saved = null;
+  let saved = null, mixerError = '';
   try {
     player.node = (await engineReady).port;
     await mixer.queue; // 同じ曲を開き直したとき、保存が終わってから読む
-    try { saved = (await api(`/${song.id}/mixer`)).mixer; } catch { /* 初期値で開く */ }
+    try { ({ mixer: saved, error: mixerError = '' } = await api(`/${song.id}/mixer`)); } catch { /* 初期値で開く */ }
     for (const stem of song.stems) { // 1つずつ展開し、メモリの山を小さくする
       const res = await fetch(`/api/songs/${song.id}/stems/${stem}`);
       if (!res.ok) throw new Error('ステムのファイルが見つかりません');
@@ -2228,20 +2291,15 @@ async function load(song) {
   laneEvents.abort();
   laneEvents = new AbortController();
   player.tracks = song.stems.map((stem, i) => makeTrack(stem, { l: findPeaks(stems[i].l), r: findPeaks(stems[i].r) }, song.id));
-  for (const track of player.tracks) if (saved?.tracks[track.stem]) track.restore(saved.tracks[track.stem]);
   player.send('load', { stems, onsets: findOnsets(stems, length), length }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
   player.sendMetronome(); // 読み込むとエンジンの拍は消えるので送り直す
-  player.setRate(saved?.rate ?? 1); // 前の曲の速度とキーは引き継がない
-  player.setKey(saved?.key ?? 0);
-  showTempo();
-  showKey();
   $('lanes').replaceChildren($('playhead'), $('region'), makeRuler(), ...inStemOrder(player.tracks, song.stem_order).map(t => t.lane));
   Object.assign(sections, { songId: null, error: '' });
   syncSections();
   $('mixer').hidden = false;
-  player.mix();
-  mixer.saved = mixerState();
-  mixer.songId = song.id; // ここから先の変更を保存する
+  restoreMixer(saved);
+  mixer.song = { id: song.id, saved: mixerState(), sent: mixerState() }; // ここから先の変更を保存する
+  showMixerError(mixer.song, mixerError);
   bars.songId = null;
   syncBars();
   chords.songId = null;
