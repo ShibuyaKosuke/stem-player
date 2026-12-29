@@ -62,9 +62,22 @@ class LibraryTest(unittest.TestCase):
             self.lib.save_sections("song0", {"sections": []})
         self.assertFalse((self.library / "song0" / "sections.json").exists())
 
-    def test_broken_sections_file(self):
-        (self.library / "song0" / "sections.json").write_text("{ 同期の途中")
-        self.assertEqual(self.lib.sections("song0"), [])
+    def test_unreadable_sections_are_not_overwritten(self):
+        path = self.library / "song0" / "sections.json"
+        self.assertEqual(self.lib.sections("song0"), [], "まだ保存していない")
+        self.lib.save_sections("song0", [{"name": "サビ", "start": 8, "end": 12}])
+        good = path.read_text(encoding="utf-8")
+        for broken in (good[:20], "", "null"):  # 同期の途中
+            path.write_text(broken, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "sections.json"):  # 「0件」とはみなさない
+                self.lib.sections("song0")
+            for change in ([], [{"name": "新しい", "start": 0, "end": 4}]):
+                with self.assertRaisesRegex(ValueError, "sections.json"):
+                    self.lib.save_sections("song0", change)
+            self.assertEqual(path.read_text(encoding="utf-8"), broken, "上書きしない")
+        path.write_text(good, encoding="utf-8")  # 同期が終わった
+        self.assertEqual([s["name"] for s in self.lib.sections("song0")], ["サビ"])
+        self.assertTrue(self.lib.save_sections("song0", []), "また保存できる")
 
     def test_rename(self):
         self.assertEqual(self.song("song0")["artist"], "", "以前の版の曲はアーティストなし")
