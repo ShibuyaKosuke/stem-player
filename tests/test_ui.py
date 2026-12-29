@@ -309,6 +309,24 @@ class UiTest(unittest.TestCase):
         self.page.select_option("#setlist", "live")
         self.page.wait_for_function("document.querySelectorAll('[data-song]').length === 3")
 
+    def test_song_changed_on_another_computer_while_renaming(self):
+        path = separator.LIBRARY / SONG / "meta.json"
+        self.page.wait_for_selector("[data-song]")
+        self.song_menu(SONG, "#rename")
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**meta, "artist": "ほかのパソコンで変えた", "first_beat": 1.0}), encoding="utf-8")
+        self.page.wait_for_function(f"songs.find(s => s.id === '{SONG}').artist === 'ほかのパソコンで変えた'")
+        self.ask_name("こちらの名前")
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((saved["title"], saved["artist"], saved["first_beat"]), ("こちらの名前", "ほかのパソコンで変えた", 1.0))
+
+        self.song_menu(SONG, "#rename")
+        path.write_text('{"id": ', encoding="utf-8")  # 同期の途中
+        self.page.fill("#name-first", "もう一度")
+        self.page.click("#name-form .primary")
+        self.page.wait_for_function("document.querySelector('#name-error').textContent.includes('meta.json')")
+        self.assertEqual(path.read_text(encoding="utf-8"), '{"id": ', "上書きしない")
+
     def test_library_unavailable(self):
         self.page.wait_for_selector("[data-song]")
         with mock.patch.object(separator, "LIBRARY", self.tmp / "disk" / "library"), \
