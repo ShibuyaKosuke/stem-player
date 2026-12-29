@@ -144,6 +144,24 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 400, "空の本文")
         self.assertIn("空", body["error"])
 
+    def test_song_details_that_cannot_be_read_or_saved(self):
+        path = separator.LIBRARY / SONG / "meta.json"
+        good = path.read_text(encoding="utf-8")
+        calls = (("rename", {"title": "新しい名前", "artist": ""}), ("adjust?scale=2", None),
+                 ("stem-order", {"stems": list(fixture.STEMS)}))
+        for action, body in calls:
+            with self.subTest(action=action):
+                path.write_text(good[:40], encoding="utf-8")  # 同期の途中
+                status, data = self.post(f"/api/songs/{SONG}/{action}", body)[:2]
+                self.assertEqual(status, 400)
+                self.assertIn("meta.json", data["error"])
+                self.assertEqual(path.read_text(encoding="utf-8"), good[:40], "上書きしない")
+                path.write_text(good, encoding="utf-8")
+                with mock.patch.object(self.library, "_write", side_effect=OSError(28, "No space left on device")):
+                    status, data = self.post(f"/api/songs/{SONG}/{action}", body)[:2]
+                self.assertEqual(status, 400)
+                self.assertIn("No space left on device", data["error"])
+
     def test_adjust(self):
         self.assertEqual(self.post(f"/api/songs/{SONG}/adjust?first=1.5&scale=2")[0], 200)
         song = next(s for s in self.get("/api/songs")[1] if s["id"] == SONG)

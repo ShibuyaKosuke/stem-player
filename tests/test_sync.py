@@ -150,6 +150,102 @@ class EditedElsewhereTest(Base):
         self.assertEqual(self.lib.mixer("song1"), self.INITIAL)
 
 
+class SongDetailsTest(Base):
+    """曲の情報（meta.json）を、ほかのパソコンでの変更を消さずに変える。"""
+    THEIRS = {"title": "あちらの名前", "artist": "あちら", "first_beat": 1.5, "bar_scale": 2, "stem_order": ["drums", "vocals"]}
+
+    def setUp(self):
+        super().setUp()
+        self.meta = write_song(self.library, "song1", "元の名前", artist="元") / "meta.json"
+        self.original = self.meta.read_text(encoding="utf-8")
+        self.lib = self.library_for("pc-a")
+
+    def arrive(self, **changes):
+        """ほかのパソコンでの変更が届く。まだ読み直していない。"""
+        self.meta.write_text(json.dumps({**json.loads(self.original), **changes}, ensure_ascii=False), encoding="utf-8")
+
+    def read(self):
+        return json.loads(self.meta.read_text(encoding="utf-8"))
+
+    def changes(self):
+        return {"rename": (lambda: self.lib.rename("song1", "こちらの名前", "元"), {"title": "こちらの名前"}),
+                "adjust": (lambda: self.lib.adjust("song1", 0.5, 1), {"first_beat": 0.5}),
+                "order": (lambda: self.lib.order_stems("song1", ["vocals", "drums"]), {"stem_order": ["vocals", "drums"]})}
+
+    def test_changed_just_before(self):
+        for name, (change, mine) in self.changes().items():
+            with self.subTest(name=name):
+                self.meta.write_text(self.original, encoding="utf-8")
+                self.lib = self.library_for("pc-a")
+                self.arrive(**self.THEIRS)
+                self.assertTrue(change())
+                expected = {**self.THEIRS, **mine}
+                self.assertEqual({k: self.read()[k] for k in expected}, expected, "変えたところだけを変える")
+                self.assertEqual({k: self.lib.list()[0][k] for k in expected}, expected, "画面にも出す")
+
+    def test_unreadable(self):
+        for name, (change, mine) in self.changes().items():
+            for broken in (self.original[:40], ""):
+                with self.subTest(name=name, broken=broken):
+                    self.meta.write_text(broken, encoding="utf-8")
+                    before = self.lib.list()
+                    with self.assertRaisesRegex(ValueError, "meta.json"):
+                        change()
+                    self.assertEqual(self.meta.read_text(encoding="utf-8"), broken, "上書きしない")
+                    self.assertEqual(self.lib.list(), before, "画面の内容も変えない")
+        self.arrive(**self.THEIRS)  # 同期が終わった
+        for change, mine in self.changes().values():
+            self.assertTrue(change())
+        self.assertEqual((self.read()["title"], self.read()["artist"]), ("こちらの名前", "あちら"))
+
+    def test_changed_while_the_name_was_being_typed(self):
+        """名前を入れている間に、ほかのパソコンの変更を読み込んだ。変えた欄だけを保存する。"""
+        opened = {"title": "元の名前", "artist": "元"}
+        self.arrive(**self.THEIRS)
+        self.lib.rescan(force=True)
+        self.assertTrue(self.lib.rename("song1", "こちらの名前", "元", opened))
+        self.assertEqual((self.read()["title"], self.read()["artist"]), ("こちらの名前", "あちら"))
+
+    def test_changed_while_processing(self):
+        """このパソコンが書き起こしている間に、ほかのパソコンで名前を変えた。"""
+        for broken in (False, True):
+            with self.subTest(broken=broken):
+                self.meta.write_text(self.original, encoding="utf-8")
+                self.lib = self.library_for("pc-a")
+                with mock.patch.object(self.lib.pending, "put"):
+                    self.assertTrue(self.lib.transcribe("song1"))
+                self.assertEqual(self.read()["lyrics"], "queued")
+                queued = self.read()
+                if broken:  # 同期の途中
+                    self.meta.write_text(self.original[:40], encoding="utf-8")
+                else:
+                    self.meta.write_text(json.dumps({**queued, **self.THEIRS}), encoding="utf-8")
+                self.assertTrue(self.lib.cancel("song1", "lyrics"))  # 処理の状態を保存する
+                if broken:
+                    self.assertEqual(self.meta.read_text(encoding="utf-8"), self.original[:40], "上書きしない")
+                    self.meta.write_text(json.dumps({**queued, **self.THEIRS}), encoding="utf-8")
+                    self.lib.rescan(force=True)  # 同期が終わると、待っていた状態を保存する
+                expected = {**self.THEIRS, "lyrics": None}
+                self.assertEqual({k: self.read()[k] for k in expected}, expected)
+                self.assertEqual({k: self.lib.list()[0][k] for k in expected}, expected)
+
+    def test_disk_full_then_changed_again(self):
+        self.arrive(**self.THEIRS)
+        with mock.patch.object(self.lib, "_write", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
+            self.lib.adjust("song1", 0.5, 1)
+        self.arrive(**{**self.THEIRS, "title": "さらに変えた名前"})
+        self.assertTrue(self.lib.adjust("song1", 0.5, 1))
+        self.assertEqual((self.read()["title"], self.read()["first_beat"]), ("さらに変えた名前", 0.5))
+
+    def test_the_computer_that_processes_is_recorded(self):
+        self.arrive(worker="pc-a")
+        self.lib = self.library_for("pc-a")
+        self.arrive(worker="pc-b")  # ほかのパソコンでの処理の記録が届いた
+        with mock.patch.object(self.lib.pending, "put"):
+            self.assertTrue(self.lib.transcribe("song1"))
+        self.assertEqual((self.read()["worker"], self.read()["lyrics"]), ("pc-a", "queued"))
+
+
 class UnavailableTest(Base):
     def test_starts_without_the_disk_and_recovers(self):
         disk = self.root / "disk"  # 外した外付けディスク
