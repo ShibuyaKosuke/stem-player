@@ -1683,9 +1683,10 @@ function askNames(title, fields, save) {
 }
 
 function renameSong(song) {
+  const base = { title: song.title, artist: song.artist }; // 入れている間に、ほかのパソコンで変わった欄を消さない
   askNames('名前を変更', [{ label: '曲名', value: song.title }, { label: 'アーティスト', value: song.artist, placeholder: 'なくてもかまいません' }],
     async ([title, artist]) => {
-      await api(`/${song.id}/rename`, { method: 'POST', body: JSON.stringify({ title, artist }) });
+      await api(`/${song.id}/rename`, { method: 'POST', body: JSON.stringify({ title, artist, base }) });
       await refresh();
       if (song.id === selected) $('title').textContent = currentSong()?.title ?? title;
     });

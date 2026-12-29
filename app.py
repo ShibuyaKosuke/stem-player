@@ -207,15 +207,15 @@ class Handler(BaseHTTPRequestHandler):
             if action == "rename":
                 try:
                     body = self.read_json()
-                    if library.rename(song_id, body["title"], body.get("artist", "")):
+                    if library.rename(song_id, body["title"], body.get("artist", ""), body.get("base")):
                         return self.reply({"ok": True})
-                except (AttributeError, KeyError, TypeError, ValueError) as e:
+                except (AttributeError, KeyError, TypeError, ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action == "stem-order":
                 try:
                     if library.order_stems(song_id, self.read_json()["stems"]):
                         return self.reply({"ok": True})
-                except (KeyError, TypeError, ValueError) as e:
+                except (KeyError, TypeError, ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action == "cancel":  # ちょうど終わったところなら、止めるものがないだけなので、エラーにはしない
                 return self.reply({"cancelled": library.cancel(song_id, parse_qs(url.query).get("job", [""])[0])})
@@ -298,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
                     first = float(query["first"][0]) if "first" in query else None
                     if library.adjust(song_id, first, float(query["scale"][0])):
                         return self.reply({"ok": True})
-                except (KeyError, ValueError) as e:
+                except (KeyError, ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action == "delete" and library.delete(song_id):
                 return self.reply({"ok": True})

@@ -1,4 +1,5 @@
 """楽曲ライブラリの管理と、Demucsによる分割・拍とコードの解析・歌詞の書き起こし・タブ譜の採譜ジョブの実行。"""
+import copy
 import hashlib
 import json
 import os
@@ -332,6 +333,8 @@ class Library:
         self.setlists = []  # [{ id, name, songs: [曲のid（並び順）] }]。まだ同期されていない曲のidも入っている
         self.setlists_unreadable = False  # setlists.json はあるが読めない（同期の途中など）
         self.mtimes = {}        # meta.json の更新時刻。他のパソコンでの変更を見つけるのに使う
+        self.stored = {}        # 最後に読んだか書いた meta.json の内容。このパソコンで変えたところを見分けるのに使う
+        self.unsaved = set()    # meta.json を読めず、変更をまだ保存していない曲
         self.setlists_raw = None  # 前回読んだ setlists.json の中身。変わったかを見分けるのに使う
         self.syncing = set()    # ステムがまだ同期されていない曲
 
@@ -814,6 +817,7 @@ class Library:
             song = self.songs.get(song_id)
             if not song:
                 return False
+            self._check_meta(song_id)
             song.update(first_beat=first_beat, bar_scale=bar_scale)
             self._save(song)
         return True
@@ -826,12 +830,14 @@ class Library:
                 return False
             if not isinstance(order, list) or not all(isinstance(s, str) for s in order) or sorted(order) != sorted(song["stems"]):
                 raise ValueError("パートの並びが正しくありません")
+            self._check_meta(song_id)
             song["stem_order"] = order
             self._save(song)
         return True
 
-    def rename(self, song_id, title, artist=""):
-        """曲名とアーティスト名を変える。"""
+    def rename(self, song_id, title, artist="", base=None):
+        """曲名とアーティスト名を変える。base は、名前を入れ始めたときの { title, artist }。あれば、そこから変えた欄だけを変える
+        （入れている間に届いた、ほかのパソコンでの変更を消さない）。"""
         title, artist = str(title).strip(), str(artist or "").strip()
         if not title or len(title) > 200 or len(artist) > 200:
             raise ValueError("曲名は1〜200文字、アーティスト名は200文字までにしてください")
@@ -839,7 +845,9 @@ class Library:
             song = self.songs.get(song_id)
             if not song:
                 return False
-            song.update(title=title, artist=artist)
+            self._check_meta(song_id)
+            base = base or {}
+            song.update({k: v for k, v in (("title", title), ("artist", artist)) if v != base.get(k)})
             self._save(song)
         return True
 
@@ -940,7 +948,7 @@ class Library:
     def _load(self):
         for meta in LIBRARY.glob("*/meta.json"):
             if song := self._read_meta(meta):
-                self.songs[song["id"]] = song
+                self._keep(song)
                 self._resume(song)
         self._refresh_setlists()
         self._check_synced()
@@ -977,6 +985,15 @@ class Library:
         self.mtimes[song["id"]] = mtime
         return song
 
+    def _keep(self, song):
+        """読んだ曲の情報を使う。"""
+        self.songs[song["id"]] = song
+        self.stored[song["id"]] = copy.deepcopy(song)
+
+    def _check_meta(self, song_id):
+        """曲の情報を変える前に、今のファイルを読めるか確かめる。読めなければ、画面の内容も変えずに断る。"""
+        read_json(LIBRARY / song_id / "meta.json", "曲の情報", dict)
+
     def _resume(self, song):
         """中断された処理を片付ける。ほかのパソコンが処理している曲には触らない（そのパソコンが続ける）。"""
         if song.get("worker") not in (None, DEVICE):
@@ -1010,6 +1027,13 @@ class Library:
             self.scanned = time.monotonic()
             if not LIBRARY.is_dir() or self.unavailable:
                 self._open()  # 使えなければ、曲は下で一覧から外れる。つなぎ直したら読み込む
+            for song_id in list(self.unsaved):  # 同期が終わって読めるようになっていれば、待っていた変更を保存する
+                self.unsaved.discard(song_id)
+                if song_id in self.songs and (LIBRARY / song_id / "meta.json").exists():
+                    try:
+                        self._save(self.songs[song_id])
+                    except OSError:
+                        self.unsaved.add(song_id)
             seen = set()
             for meta in LIBRARY.glob("*/meta.json"):
                 song_id = meta.parent.name
@@ -1018,11 +1042,12 @@ class Library:
                     changed = meta.stat().st_mtime != self.mtimes.get(song_id)
                 except OSError:
                     continue
-                if not changed or self._busy(song_id):  # このパソコンが処理中の曲は、手元の状態を正とする
+                # このパソコンが処理中の曲と、変更をまだ保存していない曲は、手元の状態を正とする（保存するときに合わせる）
+                if not changed or self._busy(song_id) or song_id in self.unsaved:
                     continue
                 if song := self._read_meta(meta):
                     new = song_id not in self.songs
-                    self.songs[song_id] = song
+                    self._keep(song)
                     if new:
                         self._resume(song)
             for song_id in [i for i in self.songs if i not in seen and not self._busy(i)]:
@@ -1098,11 +1123,11 @@ class Library:
     def _enqueue(self, song_id, job):
         """このパソコンの順番待ちに入れる。ほかのパソコンが同じ曲を重ねて処理しないよう、処理するパソコンを記録する。"""
         with self.lock:
+            self.queued.add(song_id)
             song = self.songs.get(song_id)
             if song:
                 song.update(worker=DEVICE, worker_name=DEVICE_NAME)
                 self._save(song)
-            self.queued.add(song_id)
         self.pending.put((song_id, job))
 
     def _busy(self, song_id):
@@ -1110,12 +1135,37 @@ class Library:
         return song_id == self.running_id or song_id in self.queued
 
     def _save(self, song):
+        """曲の情報を保存する。このパソコンで変えていない項目は、ファイルの今の内容（ほかのパソコンでの変更）に合わせる。
+        同期の途中で読めなければ、上書きせずに待ち、読めるようになってから保存する（rescan）。"""
         meta = LIBRARY / song["id"] / "meta.json"
+        if meta.exists():
+            now = self._read_meta(meta)
+            if now is None:
+                self.unsaved.add(song["id"])
+                return
+            self._take_changes(song, now)
+            self.stored[song["id"]] = now  # 書けなくても、次はここからの違いで合わせる
         self._write(meta, song)
+        self.stored[song["id"]] = copy.deepcopy(song)
+        self.unsaved.discard(song["id"])
         try:
             self.mtimes[song["id"]] = meta.stat().st_mtime
         except OSError:
             pass
+
+    def _take_changes(self, song, now):
+        """now（ファイルの今の内容）のうち、このパソコンで変えていない項目を song に入れる。"""
+        missing = object()
+        before = self.stored.get(song["id"], {})
+        mine = ("worker", "worker_name") if self._busy(song["id"]) else ()  # このパソコンが処理しているので、譲らない
+        for key in {*song, *now} - {*mine}:
+            theirs = now.get(key, missing)
+            if song.get(key, missing) != before.get(key, missing):
+                continue  # このパソコンで変えた
+            if theirs is missing:
+                song.pop(key, None)
+            else:
+                song[key] = theirs
 
     def _write(self, path, data):
         tmp = path.with_suffix(".tmp")
