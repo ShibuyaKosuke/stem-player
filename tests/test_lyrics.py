@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -114,6 +115,46 @@ class LyricsTest(unittest.TestCase):
         lib.transcribe(SONG_ID)
         self.wait(lib)
         self.assertFalse(lib.lyrics(SONG_ID)["edited"], "書き起こし直したら、前の結果への手直しは捨てる")
+
+    def test_edits_that_arrive_while_transcribing_are_kept(self):
+        """書き起こし直している間に、ほかのパソコンの手直しが届いたら、終わっても消さない。"""
+        make_song(self.library)
+        lib = separator.Library()
+        lib.transcribe(SONG_ID)
+        self.wait(lib)
+        edits = self.library / SONG_ID / "lyrics_edits.json"
+        theirs = json.dumps([{"start": 1, "end": 2, "text": "ほかのパソコンで直した"}])
+        start = separator.start
+        for before in (None, [{"start": 1, "end": 2, "text": "前に直した"}]):
+            with self.subTest(before=before):
+                edits.unlink(missing_ok=True)
+                if before:
+                    lib.edit_lyrics(SONG_ID, before)
+                with mock.patch.object(separator, "start", lambda *a, **k: (edits.write_text(theirs, encoding="utf-8"), start(*a, **k))[1]):
+                    lib.transcribe(SONG_ID)
+                    self.assertEqual(self.wait(lib)["lyrics"], "done")
+                self.assertEqual(lib.lyrics(SONG_ID)["lines"][0]["text"], "ほかのパソコンで直した")
+        lib.reset_lyrics(SONG_ID)
+        self.assertEqual(lib.lyrics(SONG_ID)["lines"][0]["text"], "一行目の歌詞です", "書き起こした結果にも戻せる")
+
+    def test_edits_that_arrive_before_restarting_are_kept(self):
+        """書き起こし直している途中で終了し、次に起動するまでに手直しが届いた。"""
+        make_song(self.library)
+        lib = separator.Library()
+        lib.transcribe(SONG_ID)
+        self.wait(lib)
+        lib.edit_lyrics(SONG_ID, [{"start": 1, "end": 2, "text": "直した"}])
+        with mock.patch.object(lib, "_enqueue"):  # 始まる前に終了した
+            lib.transcribe(SONG_ID)
+        edits = self.library / SONG_ID / "lyrics_edits.json"
+        meta, before = edits.with_name("meta.json").read_bytes(), edits.read_bytes()
+        for text, edited in ((before, False), (json.dumps([{"start": 1, "end": 2, "text": "届いた"}]).encode(), True)):
+            with self.subTest(edited=edited):
+                edits.with_name("meta.json").write_bytes(meta)
+                edits.write_bytes(text)
+                again = separator.Library()
+                self.assertEqual(self.wait(again)["lyrics"], "done")
+                self.assertEqual(again.lyrics(SONG_ID)["edited"], edited)
 
     def test_failure(self):
         make_song(self.library)
