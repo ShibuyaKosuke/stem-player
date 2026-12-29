@@ -406,15 +406,25 @@ class Library:
         return True
 
     def sections(self, song_id):
-        """名前を付けて保存した区間（ブックマーク）。[{ name, start, end }]（秒、始まりの順）。曲がなければNone。"""
+        """名前を付けて保存した区間（ブックマーク）。[{ name, start, end }]（秒、始まりの順）。
+        曲がなければNone。ファイルがあるのに読めなければ ValueError。"""
         with self.lock:
             if song_id not in self.songs:
                 return None
-            path = LIBRARY / song_id / "sections.json"
-            try:
-                return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
-            except (OSError, ValueError):
-                return []  # 同期の途中などで読めなければ、ないものとして扱う
+            return self._read_sections(song_id)
+
+    def _read_sections(self, song_id):
+        """同期の途中などで読めなければ ValueError。「0件」とみなすと、次の保存で前の区間を消してしまう。"""
+        try:
+            sections = json.loads((LIBRARY / song_id / "sections.json").read_text(encoding="utf-8"))
+            if isinstance(sections, list):
+                return sections
+        except FileNotFoundError:
+            return []  # まだ保存していない
+        except (OSError, ValueError):
+            pass
+        raise ValueError("保存した区間のファイル（sections.json）を読めません。"
+                         "同期の途中なら、終わってからもう一度試してください")
 
     def save_sections(self, song_id, sections):
         """区間の一覧の全体を保存する。"""
@@ -433,6 +443,7 @@ class Library:
         with self.lock:
             if song_id not in self.songs:
                 return False
+            self._read_sections(song_id)  # 今のファイルを読めないときは、上書きして消さないよう断る
             self._write(LIBRARY / song_id / "sections.json", clean)
         return True
 

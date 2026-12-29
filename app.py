@@ -102,8 +102,11 @@ class Handler(BaseHTTPRequestHandler):
             if data := library.tab(parts[2], "bass" if parts[3] == "bass-tab" else "guitar"):
                 return self.reply(data)
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "sections":
-            if (data := library.sections(parts[2])) is not None:
-                return self.reply({"sections": data})
+            try:
+                if (data := library.sections(parts[2])) is not None:
+                    return self.reply({"sections": data})
+            except ValueError as e:  # 同期の途中などで読めない
+                return self.reply({"error": str(e)}, 503)
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "mixer" and library.folder(parts[2]):
             return self.reply({"mixer": library.mixer(parts[2])})
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "chords":
@@ -225,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if library.save_sections(song_id, self.read_json().get("sections")):
                         return self.reply({"ok": True})
-                except (AttributeError, ValueError) as e:
+                except (AttributeError, ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action == "mixer":
                 try:

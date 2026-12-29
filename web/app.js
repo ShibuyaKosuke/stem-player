@@ -1075,7 +1075,7 @@ function changeLoop(loop) { player.setLoop(loop); showLoop(); }
 
 /* ---------- 保存した区間（ブックマーク） ----------
    名前を付けたリピートの区間。曲のフォルダの sections.json に秒で保存する。 */
-const sections = { songId: null, list: null };
+const sections = { songId: null, list: null, error: '' }; // error: 読めない理由（同期の途中など）。読めるまで、変更はできない
 
 async function syncSections() {
   const song = currentSong();
@@ -1086,8 +1086,12 @@ async function syncSections() {
   showSections();
   try {
     const { sections: list } = await api(`/${song.id}/sections`);
-    if (sections.songId === song.id) { sections.list = list; showSections(); }
-  } catch { sections.songId = null; } // 次回の更新で再試行する
+    if (sections.songId === song.id) { Object.assign(sections, { list, error: '' }); showSections(); }
+  } catch (e) {
+    if (sections.songId !== song.id) return;
+    Object.assign(sections, { songId: null, error: e.message }); // 次回の更新で再試行する
+    showSections();
+  }
 }
 
 /** 区間の範囲を、小節がわかれば小節で、わからなければ時刻で表す。 */
@@ -1104,13 +1108,14 @@ function showSections() {
   const current = list.findIndex(s => sameRange(s, loop));
   const option = (value, text, disabled = false) => Object.assign(document.createElement('option'), { value, textContent: text, disabled });
   select.replaceChildren(
-    option('', list.length ? '区間を選ぶ' : '区間'),
+    option('', sections.error ? '区間を読めません' : list.length ? '区間を選ぶ' : '区間'),
     ...list.map((s, i) => option(String(i), `${i < 9 ? `${i + 1}. ` : ''}${s.name}（${sectionRange(s)}）`)),
     option('save', '＋ 今の区間を保存…', !loop),
     option('manage', '区間の管理…', !list.length),
   );
   select.value = current >= 0 ? String(current) : '';
   select.disabled = sections.list == null;
+  select.title = sections.error || '名前を付けて保存した区間（1〜9 キーでも呼び出せます）';
   const ruler = $('ruler'), rows = list.length ? Math.max(...sectionRows()) + 1 : 0;
   if (ruler) { // 区間の段のぶん、目盛りを高くする
     ruler.style.height = rows ? `${26 + rows * SECTION_ROW}px` : '';
@@ -1127,13 +1132,26 @@ function applySection(i) {
   player.seek(section.start);
 }
 
-async function saveSections(list) {
+/** 区間を変える。change は保存されている最新の一覧を受け取って、新しい一覧を返す。
+   画面の一覧は曲を開いたときのものなので、そのまま送ると、あとからほかのパソコンで足された区間を消してしまう。 */
+async function saveSections(change) {
   const songId = sections.songId;
+  const show = list => { if (sections.songId === songId) { sections.list = list; showSections(); } };
+  const { sections: latest } = await api(`/${songId}/sections`);
+  const list = change(latest);
+  if (!list) {
+    show(latest);
+    throw new Error('この区間は、ほかのパソコンで変更か削除がされています');
+  }
   await api(`/${songId}/sections`, { method: 'POST', body: JSON.stringify({ sections: list }) });
-  if (sections.songId !== songId) return;
-  sections.list = list.map(s => ({ ...s, name: s.name.trim() })).sort((a, b) => a.start - b.start || a.end - b.end);
-  showSections();
+  show(list.map(s => ({ ...s, name: s.name.trim() })).sort((a, b) => a.start - b.start || a.end - b.end));
 }
+
+/** 1つの区間を変える（valuesがなければ削除する）。 */
+const changeSection = (section, values) => saveSections(latest => {
+  const at = latest.findIndex(s => s.name === section.name && sameRange(s, section));
+  return at < 0 ? null : latest.flatMap((s, i) => i !== at ? [s] : values ? [{ ...s, ...values }] : []);
+});
 
 function addSection() {
   const loop = player.loop;
@@ -1141,7 +1159,7 @@ function addSection() {
   askNames('区間を保存', [{ label: '名前', value: '', placeholder: `例: サビ（${sectionRange(loop)}）` }],
     async ([name]) => {
       if (!name.trim()) throw new Error('名前を入れてください');
-      await saveSections([...sections.list, { name, start: loop.start, end: loop.end }]);
+      await saveSections(latest => [...latest, { name, start: loop.start, end: loop.end }]);
     });
 }
 
@@ -1155,9 +1173,9 @@ function renderSectionsDialog() {
   const list = sections.list ?? [];
   $('sections-empty').hidden = list.length > 0;
   const button = (text, label, onclick) => Object.assign(document.createElement('button'), { textContent: text, onclick, ariaLabel: label });
-  const run = async change => {
+  const run = async (section, values) => {
     setText('sections-error', '');
-    try { await saveSections(change(list.slice())); } catch (e) { setText('sections-error', e.message); }
+    try { await changeSection(section, values); } catch (e) { setText('sections-error', e.message); }
   };
   $('sections-list').replaceChildren(...list.map((section, i) => {
     const li = document.createElement('li'), row = document.createElement('div'), range = document.createElement('small');
@@ -1168,12 +1186,12 @@ function renderSectionsDialog() {
     const rename = button('名前', `${section.name}の名前を変更`, () => askNames('区間の名前を変更', [{ label: '名前', value: section.name }],
       async ([value]) => {
         if (!value.trim()) throw new Error('名前を入れてください');
-        await saveSections(list.map(s => s === section ? { ...s, name: value } : s));
+        await changeSection(section, { name: value });
       }));
     const update = button('今の区間にする', `${section.name}の範囲を今のリピートの区間にする`,
-      () => run(all => all.map(s => s === section ? { ...s, start: player.loop.start, end: player.loop.end } : s)));
+      () => run(section, { start: player.loop.start, end: player.loop.end }));
     update.disabled = !player.loop || sameRange(section, player.loop);
-    const remove = button('削除', `${section.name}を削除`, () => run(all => all.filter(s => s !== section)));
+    const remove = button('削除', `${section.name}を削除`, () => run(section));
     row.append(name, range, rename, update, remove);
     li.append(row);
     return li;
@@ -2218,7 +2236,7 @@ async function load(song) {
   showTempo();
   showKey();
   $('lanes').replaceChildren($('playhead'), $('region'), makeRuler(), ...inStemOrder(player.tracks, song.stem_order).map(t => t.lane));
-  sections.songId = null;
+  Object.assign(sections, { songId: null, error: '' });
   syncSections();
   $('mixer').hidden = false;
   player.mix();
