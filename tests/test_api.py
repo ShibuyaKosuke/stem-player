@@ -241,6 +241,29 @@ class ApiTest(unittest.TestCase):
                 self.assertEqual(status, 400)
                 self.assertIn("No space left on device", data["error"])
 
+    def test_discarding_edits_from_another_computer(self):
+        """画面に出ていない手直しが届いているときは、確かめるまで捨てない。"""
+        folder = separator.LIBRARY / SONG
+        cases = [("lyrics", "transcribe", {}, "lyrics_edits.json"), ("lyrics", "reset-lyrics", {}, "lyrics_edits.json"),
+                 ("tab", "tab", {}, "tab_edits.json"), ("tab", "reset-tab", {}, "tab_edits.json"),
+                 ("tab", "tab-tuning", {"instrument": "guitar", "tuning": "drop_d", "capo": 0}, "tab_edits.json")]
+        theirs = json.dumps([{"start": 1, "end": 2, "text": "あちら", "string": 1, "fret": 3, "pitch": 67}])
+        for path, action, body, file in cases:
+            with self.subTest(action=action), mock.patch.object(self.library, "_enqueue"):
+                opened = self.get(f"/api/songs/{SONG}/{path}")[1]["revision"]
+                (folder / file).write_text(theirs, encoding="utf-8")
+                seen = [{**body, "revision": opened}]
+                if not action.startswith("reset-"):
+                    seen.append(body or None)  # 画面に結果が出ていない
+                for sent in seen:
+                    status, data = self.post(f"/api/songs/{SONG}/{action}", sent)[:2]
+                    self.assertEqual(status, 409)
+                    self.assertEqual((folder / file).read_text(encoding="utf-8"), theirs, "消さない")
+                self.assertEqual(self.post(f"/api/songs/{SONG}/{action}", {**body, "revision": data["revision"]})[0], 200,
+                                 "確かめたあとは進める")
+                (folder / file).unlink(missing_ok=True)
+                self.library.songs[SONG][path] = "done"
+
     def test_mixer(self):
         path = f"/api/songs/{SONG}/mixer"
         self.assertEqual(self.get(path)[1], {"mixer": None}, "保存していなければ初期値で開く")

@@ -26,6 +26,9 @@ from updates import version  # noqa: E402
 MAX_EXPORT = 2 << 30  # 書き出す WAV の上限（2GB。44.1kHz・16bit・ステレオで3時間ほど）
 
 WEB = Path(__file__).parent / "web"
+# 歌詞・タブ譜の手直しを捨てる操作と、その種類
+DISCARDS = {"transcribe": "lyrics", "reset-lyrics": "lyrics", "tab": "tab", "reset-tab": "tab",
+            "bass-tab": "bass_tab", "reset-bass-tab": "bass_tab"}
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
          "/bars.js": ("bars.js", "text/javascript"),
          "/chords.js": ("chords.js", "text/javascript"),
@@ -249,6 +252,16 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply({"ok": True})
                 except (ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
+            if action in DISCARDS:
+                try:
+                    body = self.read_json() if int(self.headers.get("Content-Length") or 0) else {}
+                    # 結果に戻す操作は、手直しが画面に出ているときだけできるので、値がなければ確かめない
+                    if not action.startswith("reset-") or "revision" in body:
+                        library.check_discard(song_id, DISCARDS[action], body.get("revision"))
+                except ChangedElsewhere as e:
+                    return self.reply({"error": str(e), "revision": e.revision}, 409)
+                except (AttributeError, TypeError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
             if action == "reset-lyrics" and library.reset_lyrics(song_id):
                 return self.reply({"ok": True})
             if action == "transcribe" and library.transcribe(song_id):
@@ -266,9 +279,13 @@ class Handler(BaseHTTPRequestHandler):
             if action == "tab-tuning":
                 try:
                     body = self.read_json()
+                    if body.get("instrument") in TABS:
+                        library.check_discard(song_id, TABS[body["instrument"]], body.get("revision"))
                     if library.retune_tab(song_id, body.get("instrument"), body.get("tuning"), body.get("capo")):
                         return self.reply({"ok": True})
-                except (AttributeError, ValueError) as e:
+                except ChangedElsewhere as e:
+                    return self.reply({"error": str(e), "revision": e.revision}, 409)
+                except (AttributeError, ValueError, OSError) as e:
                     return self.reply({"error": str(e)}, 400)
             if action in ("reset-tab", "reset-bass-tab") and library.reset_tab(
                     song_id, "bass" if action == "reset-bass-tab" else "guitar"):

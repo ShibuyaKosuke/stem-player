@@ -666,6 +666,32 @@ class UiTest(unittest.TestCase):
         self.page.click("#tab-cancel")
         self.page.wait_for_function("tab.data?.notes.length === 1 && tab.data.notes[0].fret === 5")  # やめると、届いた内容を出す
 
+    def test_edits_that_arrived_are_not_discarded(self):
+        """画面に出ていない手直しが届いているときに、チューニングを変えたり、書き起こし直したりする。"""
+        tab_edits, lyrics_edits = (separator.LIBRARY / SONG / f"{kind}_edits.json" for kind in ("tab", "lyrics"))
+        self.open_song()
+        self.show_tab()
+        self.page.wait_for_selector("#lyrics-all")
+        self.page.wait_for_selector("#tab-tuning-row:not([hidden])")
+        tab_edits.write_text(json.dumps([{"start": 0, "end": 1, "pitch": 69, "amplitude": 0.5, "string": 1, "fret": 5}]), encoding="utf-8")
+        lyrics_edits.write_text(json.dumps([{"start": 1.0, "end": 3.0, "text": "ほかのパソコンで直した"}]), encoding="utf-8")
+        self.js("void (window.asked = [], window.confirm = m => { asked.push(m); return false; })")
+        self.page.select_option("#tab-tuning", "drop_d")
+        self.page.wait_for_function("tab.data?.edited && tab.data.notes[0].fret === 5")  # やめると、届いた手直しを出す
+        self.assertEqual(self.page.input_value("#tab-tuning"), "standard")
+        self.assertEqual(self.song_file("tab.json")["tuning_name"], "standard")
+        self.page.click("#lyrics-all")
+        self.page.click("#lyrics-redo")
+        self.page.wait_for_function("lyrics.data?.edited && lyrics.data.lines[0].text === 'ほかのパソコンで直した'")
+        self.assertTrue(tab_edits.exists() and lyrics_edits.exists())
+        self.assertEqual(self.js("asked.filter(m => m.includes('ほかのパソコン')).length"), 2)
+
+        self.js("void (window.confirm = m => { asked.push(m); return true; })")
+        self.page.select_option("#tab-tuning", "drop_d")  # 出ている手直しなら、いつもの確認だけで進む
+        self.page.wait_for_function("tab.data?.tuning_name === 'drop_d'")
+        self.assertFalse(tab_edits.exists())
+        self.assertEqual(self.js("asked.filter(m => m.includes('ほかのパソコン')).length"), 2)
+
     def test_tab_edit_leave_asks(self):
         self.open_song()
         self.show_tab()

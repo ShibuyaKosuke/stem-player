@@ -12,19 +12,27 @@ async function api(path, options = {}, base = '/api/songs') {
   if (!res.ok) throw Object.assign(new Error(data.error || '通信に失敗しました'), { revision: data.revision });
   return data;
 }
-/** 手直しの全体を保存する。editing.revision は、直し始めたときの内容を表す値。そのあとほかのパソコンで変わっていたら、
-   上書きしてよいか確かめる。やめたら、直した内容を残したまま、エラーとして知らせる。 */
-async function saveEdits(path, editing, body) {
+/** 手直しを書き換えるか捨てる操作を送る。revision は、画面に出ている内容を表す値。そのあとほかのパソコンで変わっていたら、
+   question で確かめてから、もう一度送る。やめたら false を返す。 */
+async function sendOver(path, body, revision, question) {
   const send = revision => api(path, { method: 'POST', body: JSON.stringify({ ...body, revision }) });
-  try { await send(editing.revision); } catch (e) {
+  try { await send(revision); } catch (e) {
     if (!e.revision) throw e;
-    if (!confirm('直している間に、ほかのパソコンで変更されました。ほかのパソコンでの変更を消して、今の内容で保存しますか？')) {
-      editing.stale = true; // 直すのをやめたら、届いた内容を読み直す
-      throw new Error('保存していません。直すのをやめると、ほかのパソコンでの変更を表示します');
-    }
+    if (!confirm(question)) return false;
     await send(e.revision);
   }
+  return true;
 }
+/** 手直しの全体を保存する。やめたら、直した内容を残したまま、エラーとして知らせる。 */
+async function saveEdits(path, editing, body) {
+  if (await sendOver(path, body, editing.revision,
+    '直している間に、ほかのパソコンで変更されました。ほかのパソコンでの変更を消して、今の内容で保存しますか？')) return;
+  editing.stale = true; // 直すのをやめたら、届いた内容を読み直す
+  throw new Error('保存していません。直すのをやめると、ほかのパソコンでの変更を表示します');
+}
+/** 手直しを捨てる操作（書き起こし直しなど）を送る。画面に出ていない手直しが届いていたら、確かめる。 */
+const discardEdits = (path, revision, body = {}) => sendOver(path, body, revision,
+  'ほかのパソコンで直した内容が届いています。続けると、その手直しは消えます。よろしいですか？');
 const post = (id, action) => api(`/${id}/${action}`, { method: 'POST' });
 // 中身を書き換えると、WebKitでは押している途中のボタンのclickが消える。変化したときだけ更新する
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -621,8 +629,8 @@ async function saveLyrics() {
 
 async function revertLyrics() {
   if (!confirm('手で直したところをすべて取り消して、書き起こした結果に戻しますか？')) return;
-  const { songId } = lyrics.editing;
-  try { await post(songId, 'reset-lyrics'); } catch (e) { setText('lyrics-error', e.message); return; }
+  const { songId, revision } = lyrics.editing;
+  try { await discardEdits(`/${songId}/reset-lyrics`, revision); } catch (e) { setText('lyrics-error', e.message); return; }
   stopEditingLyrics();
   await reloadLyrics(songId);
 }
@@ -670,7 +678,9 @@ function openLyrics() {
 async function transcribe() {
   if (lyrics.data?.edited && !confirm('書き起こし直すと、手で直した歌詞は消えます。よろしいですか？')) return;
   lyrics.hidden = false; // 進み具合が見えるようにする
-  try { await post(selected, 'transcribe'); } catch (e) { alert(e.message); }
+  try {
+    if (!await discardEdits(`/${selected}/transcribe`, lyrics.data?.revision)) lyrics.data = null; // 届いた手直しを読み込む
+  } catch (e) { alert(e.message); }
   await refresh();
 }
 
@@ -718,7 +728,7 @@ async function retuneTab() {
     return;
   }
   try {
-    await api(`/${song.id}/tab-tuning`, { method: 'POST', body: JSON.stringify(body) });
+    await discardEdits(`/${song.id}/tab-tuning`, data.revision, body); // やめたときも、届いた手直しを読み込む
   } catch (e) { alert(e.message); showTuning(instrument, data); return; }
   delete tab.loaded[instrument];
   syncTab();
@@ -1103,8 +1113,8 @@ async function saveTab() {
 
 async function revertTab() {
   if (!confirm('手で直したところをすべて取り消して、採譜した結果に戻しますか？')) return;
-  const { songId, instrument } = tab.editing;
-  try { await post(songId, `reset-${TAB_KINDS[instrument].path}`); } catch (e) { setText('tab-error', e.message); return; }
+  const { songId, instrument, revision } = tab.editing;
+  try { await discardEdits(`/${songId}/reset-${TAB_KINDS[instrument].path}`, revision); } catch (e) { setText('tab-error', e.message); return; }
   delete tab.loaded[instrument];
   stopTabEdit();
   $('tab-edit').focus();
@@ -1115,7 +1125,9 @@ async function startTab() {
   const instrument = available.includes(tab.instrument) ? tab.instrument : available[0];
   if (tab.loaded[instrument]?.edited && !confirm('採譜し直すと、手で直したタブ譜は消えます。よろしいですか？')) return;
   tab.open = true; // 進み具合が見えるようにする
-  try { await post(selected, TAB_KINDS[instrument].path); } catch (e) { alert(e.message); }
+  try {
+    if (!await discardEdits(`/${selected}/${TAB_KINDS[instrument].path}`, tab.loaded[instrument]?.revision)) delete tab.loaded[instrument]; // 届いた手直しを読み込む
+  } catch (e) { alert(e.message); }
   await refresh();
 }
 

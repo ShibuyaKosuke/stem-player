@@ -429,6 +429,23 @@ class Library:
         if revision is not None and revision != now:
             raise ChangedElsewhere(now)
 
+    def check_discard(self, song_id, kind, revision):
+        """手直しを捨てる操作（書き起こし直し・採譜し直し・チューニングの変更など）の前に、画面に出ていない手直しが
+        届いていないか確かめる。revision は画面に出ている内容の値で、今と違えば ChangedElsewhere。"""
+        if song_id in self.songs and self._edits_mark(song_id, kind) is not None:
+            now = self.revision(song_id, kind)
+            if revision != now:
+                raise ChangedElsewhere(now)
+
+    def _edits_mark(self, song_id, kind):
+        """手直しのファイルの中身を表す値。なければ None。捨てる手直しが、確かめたときのままかを見分ける。"""
+        try:
+            return hashlib.sha256((LIBRARY / song_id / f"{kind}_edits.json").read_bytes()).hexdigest()[:16]
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return "unreadable"
+
     def edit_lyrics(self, song_id, lines, revision=None):
         """手で直した歌詞の全体を保存する。各行は { start, end, text }（秒）。revision は _check_edits を参照。"""
         if not isinstance(lines, list) or len(lines) > 5000:
@@ -596,6 +613,7 @@ class Library:
             if not path or not path.exists():
                 return False
             data = json.loads(path.read_text(encoding="utf-8"))
+            mark = self._edits_mark(song_id, TABS[instrument])
         # 以前の版の結果には聞き取った音の一覧がないので、タブ譜の音を使う
         detected = data.get("detected") or [{"start": n["start"], "end": n["end"], "pitch": n["pitch"],
                                              "amplitude": n.get("amplitude", 0.5)} for n in data["notes"]]
@@ -603,6 +621,8 @@ class Library:
         with self.lock:
             if self.tab_path(song_id, instrument) != path:  # 割り当て中に採譜し直しが始まった
                 return False
+            if self._edits_mark(song_id, TABS[instrument]) != mark:  # 割り当て中に、ほかのパソコンの手直しが届いた
+                raise ChangedElsewhere(self.revision(song_id, TABS[instrument]))
             self._write(path, {**data, "tuning": tab.TUNINGS[instrument][tuning_name][1], "tuning_name": tuning_name,
                                "capo": capo, "detected": detected, "notes": notes})
             path.with_name(f"{TABS[instrument]}_edits.json").unlink(missing_ok=True)
@@ -731,21 +751,25 @@ class Library:
             self._write(LIBRARY / song_id / "chord_edits.json", edits)
         return True
 
-    def transcribe(self, song_id):
+    def transcribe(self, song_id, resume=False):
         """ボーカルのステムから歌詞を書き起こす予約をする。"""
-        return self._reserve(song_id, "lyrics", "vocals")
+        return self._reserve(song_id, "lyrics", "vocals", resume)
 
-    def transcribe_tab(self, song_id, instrument="guitar"):
+    def transcribe_tab(self, song_id, instrument="guitar", resume=False):
         """ギターかベースのステムからタブ譜を採譜する予約をする。"""
-        return self._reserve(song_id, TABS[instrument], instrument)
+        return self._reserve(song_id, TABS[instrument], instrument, resume)
 
-    def _reserve(self, song_id, kind, stem):
+    def _reserve(self, song_id, kind, stem, resume):
+        """終わったら捨てる手直し（今あるもの）を song[f"{kind}_discards"] に覚える。途中で届いた手直しは残す。
+        resume は、前回の終了で中断されたものの続き（覚えたものを変えない）。"""
         with self.lock:
             song = self.songs.get(song_id)
             if (not song or song["status"] != "done" or stem not in song["stems"]
                     or song[kind] in ("queued", "processing")):
                 return False
             song.update({kind: "queued", f"{kind}_progress": 0, f"{kind}_error": None})
+            if not resume:
+                song[f"{kind}_discards"] = self._edits_mark(song_id, kind)
             self._save(song)
         self._enqueue(song_id, kind)
         return True
@@ -972,11 +996,11 @@ class Library:
         # 書き起こしや採譜が中断された曲は、続けて行う
         if song["lyrics"] in ("queued", "processing"):
             song["lyrics"] = None
-            self.transcribe(song["id"])
+            self.transcribe(song["id"], resume=True)
         for instrument, kind in TABS.items():
             if song[kind] in ("queued", "processing"):
                 song[kind] = None
-                self.transcribe_tab(song["id"], instrument)
+                self.transcribe_tab(song["id"], instrument, resume=True)
 
     def rescan(self, force=False):
         """ほかのパソコンで追加・変更・削除された曲とセットリストを取り込む（同期フォルダで共有するとき）。"""
@@ -1239,6 +1263,7 @@ class Library:
             self.process = self.running_id = None
             if song["id"] not in self.songs:
                 return
+            discards = song.pop(f"{kind}_discards", None)
             if self.stopping:
                 self._keep_previous(song, kind)
             elif result is None:
@@ -1246,7 +1271,8 @@ class Library:
             else:
                 path = LIBRARY / song["id"] / f"{kind}.json"
                 self._write(path, result)
-                path.with_name(f"{kind}_edits.json").unlink(missing_ok=True)  # 前の結果に対する手直しは捨てる
+                if self._edits_mark(song["id"], kind) == discards:  # 前の結果に対する手直しは捨てる
+                    path.with_name(f"{kind}_edits.json").unlink(missing_ok=True)
                 song.update({kind: "done", f"{kind}_progress": 100, f"{kind}_error": None})
             self._save(song)
 
