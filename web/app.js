@@ -1915,10 +1915,10 @@ async function remove(song) {
 
 /** 「最高音質」は、使えるパソコンでだけ選択肢に足す（WebKit は option の hidden を無視するので、あとから足す）。 */
 api('/models', {}, '/api').then(({ models }) => {
-  if (models.includes(BEST)) $('model').append(new Option('4パート（最高音質・約9倍の時間）', BEST));
+  if (models.includes(BEST)) $('model').append(new Option('4パート（最高音質・約5倍の時間）', BEST));
 }).catch(() => { /* ほかの分け方は使える */ });
 $('model').onchange = () => setText('model-note', $('model').value === BEST
-  ? 'メモリを約11GB使うので、ほかの重いアプリは閉じてください。4分の曲で約5分かかります（M5 の Mac の場合）。初めて使うときは、モデル（約1.8GB）をダウンロードします。' : '');
+  ? 'メモリを約11GB使うので、ほかの重いアプリは閉じてください。4分の曲で約3分かかります（M5 の Mac の場合）。初めて使うときは、モデル（約1.8GB）をダウンロードします。' : '');
 
 const PROTECTED = /\.(m4p|aax?)$/i; // 著作権保護（DRM）付きの形式
 

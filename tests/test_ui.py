@@ -303,7 +303,7 @@ class UiTest(unittest.TestCase):
         self.assertEqual((self.js("document.getElementById('model').value"), self.page.is_visible("#model-note")),
                          ("htdemucs_6s", False), "最初の設定は変えない")
         self.page.select_option("#model", "stem_fission_small")
-        for text in ("メモリを約11GB", "約5分", "約1.8GB"):
+        for text in ("メモリを約11GB", "約3分", "約1.8GB"):
             self.assertIn(text, self.text("#model-note"))
         self.page.select_option("#model", "htdemucs")
         self.assertFalse(self.page.is_visible("#model-note"))
