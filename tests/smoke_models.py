@@ -96,6 +96,13 @@ def main():
     chords = lib.chords(created["id"])
     print(f"  コード: {len(chords['chords'])}拍ぶん", flush=True)
 
+    if separator.BEST in separator.usable_models():
+        print("分割（4パートの最高音質）", flush=True)
+        best = lib.create("best.wav", separator.BEST, io.BytesIO(data), len(data))
+        print(f"  パート: {wait(lib, best['id'], ['status'])['stems']}", flush=True)
+    else:
+        print("分割（4パートの最高音質）は、メモリが16GB以上の Mac ではないので飛ばします", flush=True)
+
     print("タブ譜（ギター・ベース）", flush=True)
     for instrument in ("guitar", "bass"):
         assert lib.transcribe_tab(created["id"], instrument)

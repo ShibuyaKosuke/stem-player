@@ -290,6 +290,39 @@ class UiTest(unittest.TestCase):
             self.js("addFolder('空', [{ path: '表紙.jpg' }])")
             self.assertIn("追加できる曲がありません", self.dialogs[-1])
 
+    def test_best_quality(self):
+        options = "[...document.getElementById('model').options].map(o => o.value)"
+        with mock.patch.object(separator, "best_unavailable", lambda: "使えません"), \
+                self.page.expect_response("**/api/models") as response:
+            self.page.reload()
+        response.value.finished()
+        self.assertNotIn("stem_fission_small", self.js(options), "使えないパソコンでは選べない")
+        with mock.patch.object(separator, "best_unavailable", lambda: None):
+            self.page.reload()
+            self.page.wait_for_function(f"{options}.includes('stem_fission_small')")
+        self.assertEqual((self.js("document.getElementById('model').value"), self.page.is_visible("#model-note")),
+                         ("htdemucs_6s", False), "最初の設定は変えない")
+        self.page.select_option("#model", "stem_fission_small")
+        for text in ("メモリを約11GB", "約5分", "約1.8GB"):
+            self.assertIn(text, self.text("#model-note"))
+        self.page.select_option("#model", "htdemucs")
+        self.assertFalse(self.page.is_visible("#model-note"))
+        # ダウンロードと分割の進み具合
+        with app.library.lock:
+            app.library.queued.add(SONG)  # このパソコンが処理していることにして、読み直させない
+            song = app.library.songs[SONG]
+            song.update(status="processing", model="stem_fission_small", progress=0, download_progress=35)
+        self.page.wait_for_function(f"document.querySelector('[data-song={SONG}]').textContent.includes('モデルをダウンロード中 35%')")
+        self.page.click(f"[data-song={SONG}]")
+        self.page.wait_for_function("document.getElementById('message').textContent.includes('ダウンロードしています… 35%')")
+        with app.library.lock:
+            song.pop("download_progress")
+            song["progress"] = 12
+        self.page.wait_for_function("document.getElementById('message').textContent.includes('分割しています… 12%')")
+        with app.library.lock:
+            song.update(status="done", progress=100)
+        self.page.wait_for_function(f"document.querySelector('[data-song={SONG}]').textContent.includes('4パート最高音質')")
+
     def test_search_and_setlist(self):
         self.page.fill("#search", "二曲")
         self.page.wait_for_function("document.querySelectorAll('[data-song]').length === 1")

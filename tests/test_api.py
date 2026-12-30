@@ -376,6 +376,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("著作権", body["error"])
         self.assertEqual(self.post("/api/songs?model=htdemucs", b"....")[0], 400, "名前がない")
+        # 「最高音質」は、使えるパソコンでだけ選べる
+        with mock.patch.object(separator, "best_unavailable", lambda: "メモリが16GB以上の Mac だけです"):
+            self.assertEqual(self.get("/api/models")[1], {"models": ["htdemucs", "htdemucs_ft", "htdemucs_6s"]})
+            status, body, _ = self.post("/api/songs?name=a.wav&model=stem_fission_small", b"....")
+            self.assertEqual((status, body["error"]), (400, "メモリが16GB以上の Mac だけです"))
+        with mock.patch.object(separator, "best_unavailable", lambda: None):
+            self.assertIn("stem_fission_small", self.get("/api/models")[1]["models"])
 
     def test_menu(self):
         state = {"items": {"play": {"can": True, "on": False, "title": "再生"}}, "sections": []}

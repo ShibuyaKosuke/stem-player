@@ -23,6 +23,8 @@ https://github.com/ShibuyaKosuke/stem-player
 - libsoxr: LGPL version 2.1 以降  https://sourceforge.net/projects/soxr/
 - libsndfile: LGPL version 2.1 以降  https://github.com/libsndfile/libsndfile
 - Basic Pitch のモデル: Apache License 2.0  https://github.com/spotify/basic-pitch
+- Stem Fission: MIT License  https://github.com/facebookresearch/stem-fission
+  （「最高音質」の分割。学習済みの重みは、初めて使うときに https://huggingface.co/facebook/stem-fission から取ってきます）
 """
 
 
@@ -63,6 +65,8 @@ def main(target):
                 if path.is_file():
                     texts.append((f"{d.metadata['Name']} — {file.name}", path.read_text(encoding="utf-8", errors="replace")))
     texts.append(("Basic Pitch — LICENSE", (HERE.parent / "models/basic_pitch/LICENSE").read_text(encoding="utf-8")))
+    texts += [(f"Stem Fission — {f.name}", f.read_text(encoding="utf-8"))
+              for f in sorted((HERE.parent / "models/stem_fission").glob("LICENSE*"))]
     texts += [(f.stem, f.read_text(encoding="utf-8")) for f in sorted((HERE / "licenses").glob("*.txt"))]
     for title, text in texts:
         lines += ["", "=" * 78, title, "=" * 78, "", text.strip()]

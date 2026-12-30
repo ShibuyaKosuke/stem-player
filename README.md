@@ -104,11 +104,13 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 
 - `app.py` ローカルサーバーとウィンドウ（pywebview）
 - `separator.py` ライブラリ管理と、分割・解析・書き起こし・採譜ジョブの実行
+- `fission.py` 4パートの「最高音質」の分割（[Stem Fission](https://github.com/facebookresearch/stem-fission)。メモリ16GB以上の Mac だけ）
 - `lyrics.py` 歌詞の書き起こし（faster-whisper）
 - `beats.py` 拍と小節頭の検出
 - `chords.py` コードの推定
 - `tab.py` ギター・ベースのタブ譜の採譜と、弦・フレットへの割り当て
 - `models/basic_pitch/` 採譜のモデル（[Basic Pitch](https://github.com/spotify/basic-pitch)、Apache License 2.0）
+- `models/stem_fission/` Stem Fission の推論のコード（Meta、MIT License）
 - `web/engine.js` 同期再生・リピート・速度とキーの変更・パン・カウントイン・クリック（AudioWorklet）
 - `web/render.js` 書き出す音を、再生と同じエンジンで作る（Web Worker）
 - `web/bars.js` 検出した小節頭の乱れを直す計算

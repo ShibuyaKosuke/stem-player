@@ -53,9 +53,18 @@ class FakeStarter:
     def __init__(self):
         self.fail = None  # None なら成功。文字列なら、そのログを出して失敗
         self.commands = []
+        self.envs = []
 
     def __call__(self, command, env=None, **options):
         self.commands.append(command)
+        self.envs.append(env)
+        if Path(command[0]).name == "fission.py":  # 「最高音質」
+            assert Path(command[1]).exists(), "WAV にしてから渡す"
+            if self.fail:
+                return FakeProcess(f"download 99\nprogress 40\n{self.fail}\nprogress 41\n".encode(), 1)
+            for stem in ("vocals", "drums", "bass", "other"):
+                soundfile.write(Path(command[2]) / f"{stem}.flac", np.zeros((4410, 2)), 44100)
+            return FakeProcess(b"download 0\ndownload 99\nprogress 50\nprogress 99\n")
         if command[:2] != ["-m", "demucs"]:
             process = FakeProcess(code=1)
             if options.get("text"):  # 進み具合を行で読むジョブ（歌詞・タブ譜）
@@ -136,6 +145,56 @@ class JobTest(unittest.TestCase):
         song = {"model": "htdemucs", "progress": 0}
         self.lib._follow(FakeProcess(b"Separating track\n100%|####\n"), song)
         self.assertEqual(song["progress"], 99, "終わるまでは99%まで")
+
+    def test_best_quality(self):
+        with mock.patch.object(separator, "best_unavailable", lambda: None):
+            song = self.add(model=separator.BEST)
+            done = self.wait(song["id"])
+            self.assertEqual((done["status"], done["model"], done["stems"]),
+                             ("done", "stem_fission_small", ["vocals", "drums", "bass", "other"]))
+            self.assertNotIn("download_progress", done, "ダウンロードの進み具合は、曲の情報に残さない")
+            self.assertEqual(self.starter.envs[0]["PYTORCH_MPS_HIGH_WATERMARK_RATIO"], "0.8", "GPU のメモリの上限を決める")
+            self.starter.fail = "メモリが足りなくなりそうなので、止めました"
+            failed = self.wait(self.add(model=separator.BEST)["id"])
+            self.assertEqual(failed["error"], f"分割に失敗しました: {self.starter.fail}", "進み具合の行を理由にしない")
+        # Demucs には、これまでと同じ渡し方をする
+        self.starter.fail, self.starter.commands, self.starter.envs = None, [], []
+        self.wait(self.add()["id"])
+        self.assertEqual(self.starter.commands[0][:9], ["-m", "demucs", "-d", "cpu", "-n", "htdemucs", "--flac", "--clip-mode", "clamp"])
+        self.assertEqual(self.starter.envs[0], {"PYTORCH_ENABLE_MPS_FALLBACK": "1"})
+
+    def test_best_quality_progress(self):
+        song, seen = {"model": separator.BEST, "progress": 0}, []
+
+        class Steps(io.BytesIO):  # 1文字ずつ読まれるたびに、画面に出る値を覚える
+            def read(self, size=-1):
+                state = (song.get("download_progress"), song["progress"])
+                if state not in seen:
+                    seen.append(state)
+                return super().read(size)
+        process = FakeProcess()
+        process.stdout = Steps(b"UserWarning: 10%|\ndownload 0\ndownload 60\nprogress 1\nprogress 99\n")
+        self.lib._follow(process, song)
+        self.assertEqual(seen, [(None, 0), (0, 0), (60, 0), (None, 1), (None, 99)], "ダウンロードと分割の進み具合を分けて出す")
+
+    def test_best_quality_only_where_it_runs(self):
+        def usable(platform="darwin", machine="arm64", memory=16, **env):
+            sizes = {"SC_PHYS_PAGES": memory * 2**30 // 4096, "SC_PAGE_SIZE": 4096}
+            with mock.patch.object(separator.sys, "platform", platform), mock.patch.object(separator.platform, "machine", lambda: machine), \
+                    mock.patch.object(separator.os, "sysconf", sizes.get, create=True), mock.patch.dict(separator.os.environ, env):
+                return separator.BEST in separator.usable_models()
+        self.assertTrue(usable())
+        self.assertFalse(usable(memory=8))
+        self.assertFalse(usable(platform="win32", machine="AMD64", memory=64))
+        self.assertFalse(usable(machine="x86_64"))
+        self.assertFalse(usable(STEM_PLAYER_CPU="1"))
+        with mock.patch.object(separator, "best_unavailable", lambda: "使えません"):
+            with self.assertRaisesRegex(ValueError, "使えません"):
+                self.add(model=separator.BEST)
+        # 使える Mac で追加した曲を、同期フォルダで共有した別のパソコンでやり直したとき
+        with mock.patch.object(separator, "best_unavailable", side_effect=[None, "使えません"]):
+            self.assertEqual(self.wait(self.add(model=separator.BEST)["id"])["error"], "使えません")
+        self.assertEqual(self.starter.commands, [])
 
     def test_failure_and_retry(self):
         self.starter.fail = "Could not load file input.wav"
