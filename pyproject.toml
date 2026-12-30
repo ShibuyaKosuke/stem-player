@@ -30,5 +30,5 @@ package = false
 [tool.coverage.run]
 # テストのカバー率（CI で測って、プルリクエストにコメントする。tests/coverage_report.py）
 source = ["."]
-omit = ["tests/*", "packaging/*"]
+omit = ["tests/*", "packaging/*", "models/*"]
 relative_files = true

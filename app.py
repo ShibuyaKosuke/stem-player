@@ -19,7 +19,7 @@ if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが�
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
 import updates  # noqa: E402
-from separator import EXPORT_FORMATS, TABS, ChangedElsewhere, Library, encode  # noqa: E402
+from separator import EXPORT_FORMATS, TABS, ChangedElsewhere, Library, encode, usable_models  # noqa: E402
 from share import ABOUT, Share  # noqa: E402
 from updates import version  # noqa: E402
 
@@ -82,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(updates.status())
         if path == "/api/share":
             return self.reply(share.status())
+        if path == "/api/models":
+            return self.reply({"models": usable_models()})
         if path == "/api/library":
             return self.reply({"unavailable": library.unavailable})
         if path == "/api/settings":

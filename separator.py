@@ -112,9 +112,15 @@ DEVICE_NAME = platform.node() or "このパソコン"
 
 # 値は順番に実行されるモデル数（進捗率の計算に使う）
 MODELS = {"htdemucs": 1, "htdemucs_ft": 4, "htdemucs_6s": 1}
+# 4パートの「最高音質」。Demucs ではなく Stem Fission で分ける（fission.py）
+BEST = "stem_fission_small"
+BEST_MEMORY = 16 * 2**30  # 約11GB使うので、これより少ない Mac では選べないようにする
+# GPU に確保してよいメモリの上限（Metal が勧める最大に対する割合）。PyTorch の既定（1.7 と 1.4）では、実際のメモリより多く確保できてしまう
+BEST_ENV = {"PYTORCH_MPS_HIGH_WATERMARK_RATIO": "0.8", "PYTORCH_MPS_LOW_WATERMARK_RATIO": "0.5"}
 STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 PERCENT = re.compile(r"(\d+)%\|")
 PROGRESS = re.compile(r"^progress (\d+)$")
+DOWNLOAD = re.compile(r"^download (\d+)$")
 RESCAN_SECONDS = 3  # 他のパソコンでの変更を読み直す間隔
 
 
@@ -234,6 +240,21 @@ def device():
     if torch.cuda.is_available():
         return "cuda"
     return None
+
+
+def best_unavailable():
+    """このパソコンで「最高音質」（BEST）を使えない理由。使えるなら None。"""
+    if (sys.platform != "darwin" or platform.machine() != "arm64" or os.environ.get("STEM_PLAYER_CPU")
+            or os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") < BEST_MEMORY):
+        return "「最高音質」で分けられるのは、メモリが16GB以上の Apple シリコンの Mac だけです。このパソコンでは、ほかの分け方で追加してください"
+    return None
+
+
+def usable_models():
+    """このパソコンで選べる分け方。"""
+    return [*MODELS, *([] if best_unavailable() else [BEST])]
+
+
 # 楽器ごとのタブ譜の項目名（曲の情報のキーと、結果のファイル名）。ギターは以前の版との互換のため "tab"
 TABS = {"guitar": "tab", "bass": "bass_tab"}
 MAX_SECTIONS = 100
@@ -665,7 +686,9 @@ class Library:
 
     # ---- 操作 ----
     def create(self, filename, model, stream, length):
-        if model not in MODELS:
+        if model == BEST and (reason := best_unavailable()):
+            raise ValueError(reason)
+        if model not in MODELS and model != BEST:
             raise ValueError("不明なモデルです")
         name = Path(filename).name
         if Path(name).suffix.lower() in DRM_SUFFIXES:  # 受け取る前に断る
@@ -706,6 +729,7 @@ class Library:
             if not song or song["status"] != "error":
                 return False
             song.update(status="queued", progress=0, error=None, cancelled=False)
+            song.pop("download_progress", None)  # ダウンロードの途中でアプリを終了したときの残り
             self._save(song)
         self._enqueue(song_id, "separate")
         return True
@@ -1334,23 +1358,31 @@ class Library:
             return self._separate_in(work, song, folder)
         finally:
             shutil.rmtree(work, ignore_errors=True)
+            with self.lock:
+                song.pop("download_progress", None)
 
     def _separate_in(self, work, song, folder):
+        best = song["model"] == BEST
+        if best and (reason := best_unavailable()):  # ほかのパソコンで追加した曲を、ここでやり直したとき
+            raise RuntimeError(reason)
         source = work / "input.wav"
         decode(folder / song["source"], source)
-        command = [
-            "-m", "demucs", "-n", song["model"], "--flac",
-            # 既定のrescaleはステムごとに音量を変え、元のバランスが崩れる
-            "--clip-mode", "clamp",
-            "--filename", "{stem}.{ext}", "-o", str(work),
-            str(source),
-        ]
-        # 指定しないとDemucsはCUDAがあれば使うので、CPUのときも明示する（STEM_PLAYER_CPU で確実にCPUにできるように）
-        command[2:2] = ["-d", device() or "cpu"]
+        if best:
+            (work / BEST).mkdir()
+            command = [str(Path(__file__).with_name("fission.py")), str(source), str(work / BEST)]
+        else:
+            command = [
+                # 指定しないとDemucsはCUDAがあれば使うので、CPUのときも明示する（STEM_PLAYER_CPU で確実にCPUにできるように）
+                "-m", "demucs", "-d", device() or "cpu", "-n", song["model"], "--flac",
+                # 既定のrescaleはステムごとに音量を変え、元のバランスが崩れる
+                "--clip-mode", "clamp",
+                "--filename", "{stem}.{ext}", "-o", str(work),
+                str(source),
+            ]
         with self.lock:
             if song["id"] not in self.songs or self.stopping:
                 raise RuntimeError("中止または削除されました")
-            self.process = process = start(command, env={"PYTORCH_ENABLE_MPS_FALLBACK": "1"},
+            self.process = process = start(command, env={"PYTORCH_ENABLE_MPS_FALLBACK": "1", **(BEST_ENV if best else {})},
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         code, log = self._follow(process, song)
         if code != 0:
@@ -1367,13 +1399,21 @@ class Library:
         return [s for s in STEM_ORDER if s in found]
 
     def _follow(self, process, song):
-        """tqdmの出力（\\r区切り）から進捗を読み取る。"""
+        """tqdmの出力（\\r区切り）か、fission.py の「download 数字」「progress 数字」の行から進捗を読み取る。"""
         log, line, separating, finished, last = [], b"", False, 0, 0
         while byte := process.stdout.read(1):
             if byte not in b"\r\n":
                 line += byte
                 continue
             text, line = line.decode(errors="replace"), b""
+            if match := DOWNLOAD.match(text) or PROGRESS.match(text):  # fission.py の進み具合
+                with self.lock:
+                    if match.re is DOWNLOAD:
+                        song["download_progress"] = int(match[1])
+                    else:
+                        song.pop("download_progress", None)
+                        song["progress"] = int(match[1])
+                continue
             if text.strip():
                 log = (log + [text])[-40:]
             if text.startswith("Separating track"):

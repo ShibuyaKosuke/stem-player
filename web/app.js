@@ -4,7 +4,8 @@ const STEMS = {
   vocals: ['ボーカル', '#ef7d95'], drums: ['ドラム', '#f2b84b'], bass: ['ベース', '#6fb7e9'],
   guitar: ['ギター', '#8fce7a'], piano: ['ピアノ', '#b79cf0'], other: ['その他', '#a9b3bd'],
 };
-const MODELS = { htdemucs: '4パート', htdemucs_ft: '4パート高音質', htdemucs_6s: '6パート' };
+const MODELS = { htdemucs: '4パート', htdemucs_ft: '4パート高音質', htdemucs_6s: '6パート', stem_fission_small: '4パート最高音質' };
+const BEST = 'stem_fission_small'; // 使えるパソコンでだけ選べる（separator.best_unavailable）
 
 async function api(path, options = {}, base = '/api/songs') {
   const res = await fetch(base + path, { ...options, headers: { 'X-Stem-Player': '1' } });
@@ -1810,7 +1811,8 @@ function renderSongs() {
     button.title = song.artist ? `${song.title} / ${song.artist}` : song.title;
     const state = song.elsewhere && ['queued', 'processing'].includes(song.status) ? `${song.worker_name || '別のパソコン'}で分割中`
       : song.syncing ? '同期を待っています'
-        : { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%` : '分割の準備中…',
+        : { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%`
+          : song.download_progress != null ? `モデルをダウンロード中 ${song.download_progress}%` : '分割の準備中…',
           done: MODELS[song.model], error: song.cancelled ? '中止' : '失敗' }[song.status];
     note.textContent = song.artist ? `${song.artist} · ${state}` : state;
     note.className = song.status;
@@ -1820,7 +1822,7 @@ function renderSongs() {
     if (song.status === 'processing') {
       const bar = document.createElement('progress');
       bar.max = 100;
-      if (song.progress) bar.value = song.progress;
+      if (song.progress || song.download_progress) bar.value = song.progress || song.download_progress;
       button.append(bar);
     }
     button.onclick = () => { if (song.id !== selected && !leaveTabEditor()) return; selected = song.id; notice = ''; render(); };
@@ -1873,7 +1875,7 @@ function say(text, ...actions) {
 function render() {
   renderSongs();
   const song = songs.find(s => s.id === selected);
-  const key = notice || !song ? `${notice}|${unavailable ?? ''}` : `${song.id}:${song.status}:${song.progress}:${song.syncing}:${song.elsewhere}`;
+  const key = notice || !song ? `${notice}|${unavailable ?? ''}` : `${song.id}:${song.status}:${song.progress}:${song.download_progress}:${song.syncing}:${song.elsewhere}`;
   if (key === shown) return;
   shown = key;
   player.unload();
@@ -1889,6 +1891,7 @@ function render() {
   else if (song.status === 'error') say(song.error, ['もう一度分割する', () => act(song.id, 'retry')], ['削除', () => remove(song)]);
   else say(song.status === 'queued' ? '前の曲の分割が終わるのを待っています。'
     : song.progress ? `「${song.title}」を分割しています… ${song.progress}%`
+      : song.download_progress != null ? `「最高音質」のモデル（約1.8GB）をダウンロードしています… ${song.download_progress}%　初回だけです。中止しても、次は続きから取ってきます。`
       : '分割の準備をしています。初回はモデルをダウンロードするため時間がかかります。', ['中止', () => act(song.id, 'cancel?job=separate')], ['中止して削除', () => remove(song)]);
 }
 
@@ -1909,6 +1912,13 @@ async function remove(song) {
   await act(song.id, 'delete');
   loadSetlists(); // セットリストからも外れる
 }
+
+/** 「最高音質」は、使えるパソコンでだけ選択肢に足す（WebKit は option の hidden を無視するので、あとから足す）。 */
+api('/models', {}, '/api').then(({ models }) => {
+  if (models.includes(BEST)) $('model').append(new Option('4パート（最高音質・約5倍の時間）', BEST));
+}).catch(() => { /* ほかの分け方は使える */ });
+$('model').onchange = () => setText('model-note', $('model').value === BEST
+  ? 'メモリを約11GB使うので、ほかの重いアプリは閉じてください。4分の曲で約3分かかります（M5 の Mac の場合）。初めて使うときは、モデル（約1.8GB）をダウンロードします。' : '');
 
 const PROTECTED = /\.(m4p|aax?)$/i; // 著作権保護（DRM）付きの形式
 
