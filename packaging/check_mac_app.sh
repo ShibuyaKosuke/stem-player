@@ -31,7 +31,9 @@ trap 'kill $SERVER 2>/dev/null || true' EXIT
 URL=
 for _ in $(seq 1 60); do URL=$(head -1 "$TMP/serve.log" | grep -o 'http://[^ ]*' || true); [ -n "$URL" ] && break; sleep 1; done
 echo "URL: $URL"
-curl -sf "$URL" | grep -q "Stem Player"
+# パイプで grep -q に渡すと、見つけた時点で grep が先に終わり、書けなくなった curl の失敗で止まることがある
+curl -sf "$URL" -o "$TMP/page.html"
+grep -q "Stem Player" "$TMP/page.html"
 curl -sf -H "X-Stem-Player: 1" "${URL}api/songs"
 echo
 kill $SERVER
