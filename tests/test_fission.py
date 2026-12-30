@@ -222,11 +222,11 @@ class SeparateTest(unittest.TestCase):
         if not torch.backends.mps.is_available():
             self.skipTest("Mac の GPU がないため")
         song = self.song(4)
-        expected, _ = self.separate(self.model(full=True), song)
         with mock.patch.object(separator.TransformerBlock, "forward", separator.TransformerBlock.forward), \
                 mock.patch.object(separator.SpectralAttention, "forward", separator.SpectralAttention.forward), \
                 mock.patch.object(encoder, "resample", encoder.resample):
-            fission.save_memory()
+            fission.save_memory()  # GitHub の Mac はメモリが少ない（7GB）ので、CPU でも小分けにする
+            expected, _ = self.separate(self.model(full=True), song)
             stems, _ = self.separate(self.model("mps", torch.bfloat16, full=True), song)
         for name, audio in expected.items():
             error = 20 * math.log10((stems[name] - audio).std() / audio.std())
