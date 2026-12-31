@@ -3,6 +3,7 @@
 使い方: python print_window.py <PDF と画面の画像を置くフォルダ>
 曲は、ここで作る96小節の見本（題名も歌詞も作り物）。終わったら結果を result.json に書く。
 """
+import faulthandler
 import json
 import os
 import subprocess
@@ -61,6 +62,10 @@ build()
 import app  # noqa: E402
 
 
+def step(text):
+    print(f"{time.strftime('%X')} {text}", flush=True)
+
+
 def wait(check, seconds=30):
     for _ in range(seconds * 10):
         if value := check():
@@ -70,6 +75,7 @@ def wait(check, seconds=30):
 
 
 def screenshot(name):
+    step(f"画像: {name}")
     if sys.platform == "darwin":
         subprocess.run(["screencapture", "-x", str(OUT / name)], timeout=30)
     else:
@@ -102,6 +108,7 @@ def run(window):
     js = window.evaluate_js
     result = {}
     try:
+        step("画面を開いた")
         wait(lambda: js("typeof songs !== 'undefined' && songs.length"))
         js(f"document.querySelector('[data-song={SONG}]').click()")
         wait(lambda: js("!!(lyrics.data && sections.list?.length && chords.lines.length && !document.getElementById('print').disabled)"))
@@ -111,15 +118,21 @@ def run(window):
             time.sleep(1)
             screenshot(f"dialog-{size}.png")
             app.choose_save_path = lambda name: result.setdefault("name", name) and str(OUT / f"{size}.pdf")
-            js("printSheet('/pdf')")
+            step(f"PDF に保存する: {size}")
+            js("void printSheet('/pdf')")
             wait(lambda: js("!document.getElementById('print-dialog').open || document.getElementById('print-error').textContent"), 90)
             if error := js("document.getElementById('print-error').textContent"):
                 raise RuntimeError(error)
+        js("void addEventListener('beforeprint', () => { window.printing = true; })")
         js("document.getElementById('print').click()")
+        step("印刷の画面を出す")
         js("document.getElementById('print-start').click()")
         if sys.platform == "darwin":
             result["panel"] = mac_print_panel(window)
-        else:  # 印刷の画面は WebView2 の中に出るので、画像で確かめる
+        else:  # 印刷の画面は WebView2 の中に出る。出ている間は evaluate_js が返らないことがあるので、別のスレッドで聞く
+            def ask():
+                result["panel"] = bool(js("!!window.printing"))
+            threading.Thread(target=ask, daemon=True).start()
             time.sleep(8)
             screenshot("print-panel.png")
     except Exception:
@@ -131,6 +144,7 @@ def run(window):
 
 def main():
     import webview
+    faulthandler.dump_traceback_later(120, exit=True)  # 止まったら、どこで待っているかを出して終える
     OUT.mkdir(parents=True, exist_ok=True)
     app.library = separator.Library()
     app.reveal_file = lambda path: None

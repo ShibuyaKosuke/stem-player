@@ -2464,6 +2464,7 @@ async function printSheet(path) {
 }
 
 function closePrint() {
+  if ($('print-dialog').open) return; // 閉じた知らせは遅れて届くので、もう開き直している
   $('print-sheet').replaceChildren();
   $('print-preview').replaceChildren();
   document.title = 'Stem Player';

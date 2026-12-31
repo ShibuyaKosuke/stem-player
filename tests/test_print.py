@@ -40,9 +40,14 @@ class WindowTest(unittest.TestCase):
     def test_window(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             out = Path(os.environ.get("STEM_PLAYER_PRINT_OUT") or tmp).resolve()
-            process = subprocess.run([sys.executable, str(Path(__file__).with_name("print_window.py")), str(out)],
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
-            log = process.stdout.decode("utf-8", "replace")
+            out.mkdir(parents=True, exist_ok=True)
+            with (out / "log.txt").open("wb") as f:  # パイプにすると、残った子プロセスが閉じるまで待ってしまう
+                try:
+                    subprocess.run([sys.executable, str(Path(__file__).with_name("print_window.py")), str(out)],
+                                   stdout=f, stderr=subprocess.STDOUT, timeout=150)
+                except subprocess.TimeoutExpired:
+                    pass
+            log = (out / "log.txt").read_text(encoding="utf-8", errors="replace")
             self.assertTrue((out / "result.json").exists(), log)
             result = json.loads((out / "result.json").read_text(encoding="utf-8"))
             self.assertNotIn("error", result, f"{result.get('error')}\n{log}")
@@ -50,6 +55,7 @@ class WindowTest(unittest.TestCase):
             self.assertEqual((result["normal"], result["fit"]), (2, 1))
             for size in ("normal", "fit"):
                 self.check_pdf(out / f"{size}.pdf", result[size])
+            print(f"{log}印刷と PDF: {result}")
             if sys.platform == "darwin":
                 self.assertTrue(result["panel"], "印刷の画面が出る")
 
@@ -63,6 +69,12 @@ class WindowTest(unittest.TestCase):
             self.assertEqual((document.pageCount(), round(size.width), round(size.height)), (pages, 595, 842))
             for text in ("夜明けのホーム", "E/G♯", "それだけでいい"):
                 self.assertIn(text, document.string())
+            # 題名の左端と、右上のテンポの右端の位置から、余白が足されたり、全体が縮められたりしていないかを見る（左の余白は 17mm = 48pt）
+            title = document.findString_withOptions_("夜明けのホーム", 0)[0].boundsForPage_(document.pageAtIndex_(0))
+            print(f"題名の位置: x={title.origin.x:.1f} y={title.origin.y:.1f} 高さ={title.size.height:.1f}")
+            self.assertAlmostEqual(title.origin.x, 48.2, delta=2)
+            tempo = document.findString_withOptions_("BPM", 0)[0].boundsForPage_(document.pageAtIndex_(0))
+            self.assertAlmostEqual(tempo.origin.x + tempo.size.width, (209.5 - 13) / 25.4 * 72, delta=3)
         else:
             data = path.read_bytes()
             self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", data)), pages)

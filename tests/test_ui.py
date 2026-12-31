@@ -800,7 +800,7 @@ class UiTest(unittest.TestCase):
         sizes = {tuple(round(float(n)) for n in box.split()[2:]) for box in re.findall(rb"/MediaBox \[([^\]]+)\]", data)}
         return len(re.findall(rb"/Type /Page\b", data)), sizes
 
-    def make_long(self, song_id=SONG, bars=80):
+    def make_long(self, song_id=SONG, bars=120):
         """曲を長くする（1小節2秒、毎小節に歌詞）。ステムは短いままなので、表示だけに使う。"""
         folder = separator.LIBRARY / song_id
         beats = [i * 0.5 for i in range(bars * 4)]
@@ -838,8 +838,7 @@ class UiTest(unittest.TestCase):
         self.page.select_option("#print-show", "lyrics")
         self.assertEqual((self.sheet(".sheet-bar"), len(self.sheet(".sheet-line"))), ([], 3))
         self.page.keyboard.press("Escape")
-        self.page.wait_for_selector("#print-dialog", state="hidden")
-        self.assertEqual(self.js("document.getElementById('print-sheet').children.length"), 0, "閉じたら、印刷用の紙面も片付ける")
+        self.page.wait_for_function("document.getElementById('print-sheet').children.length === 0")  # 閉じたら、印刷用の紙面も片付ける
 
     def test_print_pages(self):
         self.make_long()
@@ -849,7 +848,7 @@ class UiTest(unittest.TestCase):
         pages = self.page.locator("#print-sheet .sheet-page").count()
         self.assertGreater(pages, 1)
         self.assertIn(f"{pages}枚", self.text("#print-pages"))
-        self.assertEqual(len(self.sheet(".sheet-row")), 20, "行を落とさない")
+        self.assertEqual(len(self.sheet(".sheet-row")), 30, "行を落とさない")
         self.assertEqual(self.sheet("footer"), [f"{i + 1} / {pages}" for i in range(pages)])
         overflow = "[...document.querySelectorAll('#print-sheet .sheet-body')].some(b => b.scrollHeight > b.clientHeight + 1)"
         self.assertFalse(self.js(overflow))
@@ -914,7 +913,7 @@ class UiTest(unittest.TestCase):
             self.page.wait_for_selector("#print-dialog", state="hidden")
             choose.assert_called_with("一曲目（キー−1）.pdf")
         self.assertTrue(target.exists())
-        self.assertEqual(self.js("document.title"), "Stem Player")
+        self.page.wait_for_function("document.title === 'Stem Player'")
 
     # ---- 書き出し・ステージ ----
     @unittest.skipUnless(av, "PyAV がないため")
