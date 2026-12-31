@@ -56,8 +56,7 @@ class WindowTest(unittest.TestCase):
             for size in ("normal", "fit"):
                 self.check_pdf(out / f"{size}.pdf", result[size])
             print(f"{log}印刷と PDF: {result}")
-            if sys.platform == "darwin":
-                self.assertTrue(result["panel"], "印刷の画面が出る")
+            self.assertTrue(result["panel"], "印刷の画面が出る")
 
     def check_pdf(self, path, pages):
         """見本と同じ枚数の、A4 縦の PDF か。Mac では、文字が文字として入っているかも見る。"""

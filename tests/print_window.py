@@ -130,7 +130,9 @@ def run(window):
         if sys.platform == "darwin":
             result["panel"] = mac_print_panel(window)
         else:  # 印刷の画面は WebView2 の中に出る。出ている間は evaluate_js が返らないことがあるので、別のスレッドで聞く
+            result["panel"] = None
             def ask():
+                time.sleep(3)
                 result["panel"] = bool(js("!!window.printing"))
             threading.Thread(target=ask, daemon=True).start()
             time.sleep(8)
