@@ -786,6 +786,136 @@ class UiTest(unittest.TestCase):
         self.assertIn("ドロップD・カポ2", self.text("#tab-note"))
         self.assertEqual(self.song_file("tab.json")["capo"], 2)
 
+    # ---- 印刷と PDF ----
+    def open_print(self):
+        self.page.click("#print")
+        self.page.wait_for_selector("#print-dialog[open]")
+
+    def sheet(self, selector):
+        return self.page.locator(f"#print-sheet {selector}").all_text_contents()
+
+    def pdf_pages(self):
+        """Chromium で PDF にして、ページの数と、紙の大きさを返す。"""
+        data = self.page.pdf(prefer_css_page_size=True)
+        sizes = {tuple(round(float(n)) for n in box.split()[2:]) for box in re.findall(rb"/MediaBox \[([^\]]+)\]", data)}
+        return len(re.findall(rb"/Type /Page\b", data)), sizes
+
+    def make_long(self, song_id=SONG, bars=80):
+        """曲を長くする（1小節2秒、毎小節に歌詞）。ステムは短いままなので、表示だけに使う。"""
+        folder = separator.LIBRARY / song_id
+        beats = [i * 0.5 for i in range(bars * 4)]
+        chord = {"root": 0, "suffix": "", "bass": None}
+        (folder / "beats.json").write_text(json.dumps({"beats": beats, "downbeats": beats[::4]}))
+        (folder / "chords.json").write_text(json.dumps({"key": None, "chords": [chord] * len(beats)}))
+        (folder / "lyrics.json").write_text(json.dumps({"language": "ja", "lines": [
+            {"start": i * 2, "end": i * 2 + 1.5, "text": f"{i + 1}小節目の歌詞"} for i in range(bars)]}), encoding="utf-8")
+
+    def test_print_sheet(self):
+        folder = separator.LIBRARY / SONG
+        (folder / "sections.json").write_text(json.dumps([{"name": "サビ", "start": 8, "end": 16}]), encoding="utf-8")
+        (folder / "chord_edits.json").write_text(json.dumps({"4": {"root": 2, "suffix": "7", "bass": None}}), encoding="utf-8")
+        (folder / "lyrics_edits.json").write_text(json.dumps(
+            [{"start": 1.0, "end": 3.0, "text": "手で直した歌詞"}, *fixture.LYRICS[1:]]), encoding="utf-8")
+        self.assertTrue(self.page.is_hidden("#print"), "曲を開いていない")
+        self.open_song()
+        self.page.wait_for_function("lyrics.data && chords.lines.length && sections.list?.length && !document.getElementById('print').disabled")
+        self.page.click("#key-up")
+        self.page.click("#key-up")
+        self.open_print()
+        self.assertEqual(self.sheet("h1"), ["一曲目"])
+        self.assertIn("キー: C → D メジャー（推定）", self.sheet(".sheet-about")[0])
+        self.assertIn("約120 BPM", self.sheet(".sheet-about")[0])
+        self.assertEqual(self.sheet(".sheet-bar"), ["D", "E7A", "Bm", "G", "D", "A", "Bm", "G"], "直したコードも、変えたキーで")
+        self.assertEqual(self.sheet(".sheet-words"), ["手で直した歌詞", "二行目の歌詞", "三行目は間奏のあと"])
+        self.assertEqual(self.sheet(".sheet-number"), ["1", "5"])
+        self.assertEqual(self.sheet(".sheet-label"), ["サビ"])
+        self.assertEqual(self.page.locator("#print-preview .sheet-page").count(), 1)
+        self.assertIn("+2", self.text("#print-note"))
+        self.page.uncheck("#print-sections")
+        self.assertEqual(self.sheet(".sheet-label"), [])
+        self.page.select_option("#print-show", "chords")
+        self.assertEqual(self.sheet(".sheet-words"), [])
+        self.page.select_option("#print-show", "lyrics")
+        self.assertEqual((self.sheet(".sheet-bar"), len(self.sheet(".sheet-line"))), ([], 3))
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_selector("#print-dialog", state="hidden")
+        self.assertEqual(self.js("document.getElementById('print-sheet').children.length"), 0, "閉じたら、印刷用の紙面も片付ける")
+
+    def test_print_pages(self):
+        self.make_long()
+        self.open_song()
+        self.page.wait_for_function("lyrics.data && chords.lines.length")
+        self.open_print()
+        pages = self.page.locator("#print-sheet .sheet-page").count()
+        self.assertGreater(pages, 1)
+        self.assertIn(f"{pages}枚", self.text("#print-pages"))
+        self.assertEqual(len(self.sheet(".sheet-row")), 20, "行を落とさない")
+        self.assertEqual(self.sheet("footer"), [f"{i + 1} / {pages}" for i in range(pages)])
+        overflow = "[...document.querySelectorAll('#print-sheet .sheet-body')].some(b => b.scrollHeight > b.clientHeight + 1)"
+        self.assertFalse(self.js(overflow))
+        self.assertEqual(self.pdf_pages(), (pages, {(595, 842)}), "A4 の、見本と同じ枚数の PDF になる")
+        self.page.select_option("#print-size", "large")
+        self.assertGreaterEqual(self.page.locator("#print-sheet .sheet-page").count(), pages)
+        self.page.select_option("#print-size", "fit")
+        self.assertEqual(self.page.locator("#print-sheet .sheet-page").count(), 1)
+        self.assertIn("1枚（文字は標準の", self.text("#print-pages"))
+        self.assertFalse(self.js(overflow))
+        self.assertEqual(self.pdf_pages()[0], 1)
+
+    def test_print_without_lyrics_or_chords(self):
+        silent, unknown, nothing = "song00000001", "song00000002", "song00000003"
+        def change(song_id, **values):
+            path = separator.LIBRARY / song_id / "meta.json"
+            path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **values}), encoding="utf-8")
+        for song_id in (silent, nothing):
+            (separator.LIBRARY / song_id / "lyrics.json").unlink()
+            change(song_id, lyrics=None)
+        for song_id in (unknown, nothing):  # 拍を検出できない曲
+            (separator.LIBRARY / song_id / "beats.json").write_text(json.dumps({"beats": [], "downbeats": []}))
+            (separator.LIBRARY / song_id / "chords.json").write_text(json.dumps({"key": None, "chords": []}))
+        app.library = separator.Library()
+        self.page.reload()
+        self.open_song(silent)
+        self.page.wait_for_function("!document.getElementById('print').disabled")
+        self.open_print()
+        self.assertEqual((self.page.input_value("#print-show"), self.page.is_disabled("#print-show")), ("chords", True))
+        self.assertEqual(len(self.sheet(".sheet-bar")), 8)
+        self.assertIn("歌詞のない曲", self.text("#print-note"))
+        self.page.click("#print-close")
+        self.page.click(f"[data-song={unknown}]")
+        self.page.wait_for_function(f"currentSong().id === '{unknown}' && lyrics.songId === '{unknown}' && lyrics.data && chords.songId === '{unknown}'")
+        self.open_print()
+        self.assertEqual(len(self.sheet(".sheet-line")), 3)
+        self.assertIn("コードのない曲", self.text("#print-note"))
+        self.page.click("#print-close")
+        self.page.click(f"[data-song={nothing}]")
+        self.page.wait_for_function(f"currentSong().id === '{nothing}' && player.tracks.length && chords.songId === '{nothing}' && lyrics.songId === '{nothing}'")
+        self.assertTrue(self.page.is_disabled("#print"), "どちらもない曲では選べない")
+
+    def test_print_and_save(self):
+        self.open_song()
+        self.page.wait_for_function("!document.getElementById('print').disabled")
+        self.js("void (window.printed = [], window.print = () => printed.push(document.title))")
+        self.page.click("#key-down")
+        self.js("runMenu('print')")
+        self.page.wait_for_selector("#print-dialog[open]")
+        for button in ("#print-start", "#print-pdf"):  # ブラウザで開いているときは、どちらもブラウザの印刷の画面
+            self.page.click(button)
+            self.page.wait_for_function("!document.getElementById('print-start').disabled")
+        self.assertEqual(self.js("printed"), ["一曲目（キー−1）"] * 2, "PDF の名前になる")
+        target = self.tmp / "譜面.pdf"
+        with mock.patch.object(app, "window", object()), mock.patch.object(app, "reveal_file"), \
+                mock.patch.object(app, "choose_save_path", return_value=str(target)) as choose, \
+                mock.patch.object(app.paper, "save_pdf", side_effect=OSError("容量不足")) as save:
+            self.page.click("#print-pdf")
+            self.page.wait_for_function("document.getElementById('print-error').textContent.includes('容量不足')")
+            save.side_effect = lambda window, title, path: path.write_bytes(b"%PDF")
+            self.page.click("#print-pdf")
+            self.page.wait_for_selector("#print-dialog", state="hidden")
+            choose.assert_called_with("一曲目（キー−1）.pdf")
+        self.assertTrue(target.exists())
+        self.assertEqual(self.js("document.title"), "Stem Player")
+
     # ---- 書き出し・ステージ ----
     @unittest.skipUnless(av, "PyAV がないため")
     def test_export(self):

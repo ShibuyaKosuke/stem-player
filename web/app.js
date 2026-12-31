@@ -401,6 +401,7 @@ async function syncChords() {
 function rebuildChords() {
   chords.lines = chords.data && bars.data ? chordLines(bars.list, bars.data.beats, chords.data.chords) : [];
   chords.shown = chords.current = null;
+  showPrintButton();
   showSongKey();
 }
 
@@ -521,6 +522,7 @@ async function syncLyrics() {
   setText('lyrics-toggle', lyrics.hidden ? '歌詞を表示' : '歌詞を隠す');
   $('lyrics-all').hidden = !lyrics.data;
   $('lyrics-stop').hidden = !canCancel(song, state);
+  showPrintButton();
   $('lyrics-retry').hidden = state !== 'error';
   setText('lyrics-note', {
     queued: '歌詞の書き起こしを待っています…',
@@ -1904,6 +1906,7 @@ function render() {
   const key = notice || !song ? `${notice}|${unavailable ?? ''}` : `${song.id}:${song.status}:${song.progress}:${song.download_progress}:${song.syncing}:${song.elsewhere}`;
   if (key === shown) return;
   shown = key;
+  $('print-dialog').close();
   player.unload();
   $('mixer').hidden = true;
   if (notice) say(notice);
@@ -2313,6 +2316,159 @@ function wavFile(l, r) {
 }
 
 /* ---------- ミキサー ---------- */
+/* ---------- 印刷と PDF ----------
+   コードと歌詞を、A4縦の譜面にまとめる。どの行に何を載せるかは sheet.js。
+   紙と同じ大きさのページを #print-sheet（画面の外）に作り、高さを測って分ける。印刷ではこれだけを出し、見本にはその写しを出す。
+   印刷の画面と PDF の保存は、アプリ側（/api/print と /api/pdf、paper.py）で行う。ブラウザで開いているときは window.print() を使う。 */
+// 文字の大きさと、行の間を詰めるか。1枚に収めるときは、前から順に試す
+const SHEET_SIZES = { normal: [[1]], large: [[1.25]], fit: [[1], ...[1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65].map(scale => [scale, true])] };
+const sheet = { settings: { show: 'both', size: 'normal', sections: true } };
+try { Object.assign(sheet.settings, JSON.parse(localStorage.getItem('print') || '{}')); } catch { /* 保存できない環境 */ }
+
+const element = (tag, className, ...children) => {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.append(...children);
+  return el;
+};
+
+/** 譜面にできるもの（コードか歌詞）があるときだけ、ボタンを押せるようにする。 */
+function showPrintButton() {
+  $('print').disabled = !chords.lines.length && !lyrics.data?.lines.some(l => l.text.trim());
+}
+
+/** 小節の線は下の歌詞まで通さず、コードの行だけに引く。小節番号は、行の頭の左に出す。 */
+function makeScoreRow({ bars: line, labels, words }) {
+  const row = element('div', 'sheet-row'), { number } = line.find(Boolean); // 1小節目より前の番号は、紙には出さない
+  const cell = (className, col, span, ...children) => {
+    const el = element('div', className, ...children);
+    el.style.gridColumn = `${col + 1} / span ${span}`;
+    return el;
+  };
+  row.append(element('small', 'sheet-number', number > 0 ? String(number) : ''));
+  row.append(...labels.map(({ col, text }) => cell('sheet-label', col, 4 - col, element('span', '', text))));
+  row.append(...line.map((bar, col) => cell(`sheet-bar${bar ? '' : ' none'}`, col, 1, ...(bar?.parts ?? []).map(part => {
+    const name = element('span', '', chordName(part.chord, chords.data.key, player.key));
+    name.style.flexGrow = part.last - part.first + 1;
+    return name;
+  }))));
+  row.append(...words.map(({ col, span, line: at, texts }) => {
+    const el = cell('sheet-words', col, span, ...texts.map(text => element('div', '', text)));
+    el.style.gridRow = 3 + at;
+    return el;
+  }));
+  return row;
+}
+
+function makeLyricRow({ text, label, gap }) {
+  const row = element('div', `sheet-line${gap ? ' gap' : ''}`);
+  if (label) row.append(element('div', 'sheet-label', element('span', '', label)));
+  row.append(text);
+  return row;
+}
+
+/** 譜面を作り、{ pages, scale } を返す。sizes の順に試して、はじめて1枚に収まった大きさにする。収まらなければ最初の大きさにする。 */
+function layoutSheet(rows, sizes) {
+  const song = currentSong(), root = $('print-sheet');
+  const about = [songKeyText(chords.data?.key, player.key, chords.data?.key_edited), bars.bpm ? `約${Math.round(bars.bpm)} BPM` : ''];
+  if (!chords.data?.key && player.key) about[0] = `キー: 元から ${$('key-value').textContent}`;
+  const makePage = first => {
+    const head = first ? element('header', 'sheet-head', element('div', '', element('h1', '', song.title), song.artist || ''),
+      element('div', 'sheet-about', ...about.filter(Boolean).map(text => element('span', '', text))))
+      : element('header', 'sheet-head next', [song.title, song.artist].filter(Boolean).join(' / '));
+    return element('section', 'sheet-page', head, element('div', 'sheet-body'), element('footer', ''));
+  };
+  const elements = rows.map(row => 'bars' in row ? makeScoreRow(row) : makeLyricRow(row));
+  const measure = ([scale, tight = false]) => {
+    const pages = [makePage(true), makePage(false)], bodies = pages.map(page => page.querySelector('.sheet-body'));
+    root.style.setProperty('--size', scale);
+    for (const el of elements) el.classList.toggle('tight', tight);
+    root.replaceChildren(...pages);
+    const room = bodies.map(body => body.getBoundingClientRect().height);
+    bodies[0].append(...elements);
+    for (const bar of root.querySelectorAll('.sheet-bar')) { // コードの多い小節は、入りきるまで文字を縮める
+      bar.style.fontSize = '';
+      const names = [...bar.children].reduce((sum, name) => sum + name.scrollWidth, 0), width = bar.clientWidth;
+      if (names > width) bar.style.fontSize = `${width / names * 0.98}em`;
+    }
+    return splitPages(elements.map(el => el.getBoundingClientRect().height), ...room);
+  };
+  let size = sizes[0], pages;
+  for (size of sizes) if ((pages = measure(size)).length === 1) break;
+  if (pages.length > 1 && size !== sizes[0]) pages = measure(size = sizes[0]);
+  root.replaceChildren(...pages.map(([from, to], i) => {
+    const page = makePage(i === 0);
+    page.querySelector('.sheet-body').append(...elements.slice(from, to));
+    if (pages.length > 1) page.querySelector('footer').textContent = `${i + 1} / ${pages.length}`;
+    return page;
+  }));
+  return { pages: pages.length, scale: size[0] };
+}
+
+function showSheet() {
+  const { show, size, sections: named } = sheet.settings;
+  const sung = lyrics.data?.lines ?? [], hasLyrics = sung.some(l => l.text.trim()), list = sections.list ?? [];
+  const content = sheetContent(show, chords.lines.length > 0, hasLyrics);
+  $('print-show').value = content;
+  $('print-show').disabled = !chords.lines.length || !hasLyrics;
+  $('print-size').value = size;
+  $('print-sections').checked = named;
+  $('print-sections-row').hidden = !list.length;
+  const { pages, scale } = layoutSheet(sheetRows({ show, lines: chords.lines, lyrics: sung, sections: named ? list : [] }), SHEET_SIZES[size]);
+  setText('print-pages', `A4 縦・${pages}枚${scale < 1 ? `（文字は標準の${Math.round(scale * 100)}%）` : ''}`);
+  setText('print-note', [
+    size === 'fit' && pages > 1 ? 'これ以上小さくすると読みにくいので、標準の大きさで分けました。' : '',
+    chords.lines.length && !hasLyrics ? '歌詞のない曲なので、コードだけを載せます。' : !chords.lines.length ? 'コードのない曲なので、歌詞だけを載せます。' : '',
+    content !== 'lyrics' && player.key ? `キーを変えているので（${$('key-value').textContent}）、変えたキーのコード名で載せます。` : '',
+  ].filter(Boolean).join(''));
+  $('print-preview').replaceChildren(...[...$('print-sheet').children].map(page => element('div', 'paper', page.cloneNode(true))));
+  $('print-preview').style.setProperty('--size', scale);
+  scalePreview();
+}
+
+/** 見本を、欄の幅に合わせて縮める。 */
+function scalePreview() {
+  const page = $('print-sheet').firstElementChild;
+  if (page) $('print-preview').style.setProperty('--zoom', Math.min(1, ($('print-preview').clientWidth - 40) / page.offsetWidth));
+}
+
+function openPrint() {
+  if ($('print').disabled) return;
+  setText('print-error', '');
+  $('print-dialog').showModal();
+  showSheet();
+}
+
+function changeSheet(change) {
+  Object.assign(sheet.settings, change);
+  try { localStorage.setItem('print', JSON.stringify(sheet.settings)); } catch { /* 同上 */ }
+  showSheet();
+}
+
+/** 印刷の画面を出すか、PDF に保存する（path は /print か /pdf）。題名は、印刷の画面から PDF に保存するときのファイル名になる。 */
+async function printSheet(path) {
+  const { title } = currentSong(), content = $('print-show').value;
+  const name = `${title}${player.key && content !== 'lyrics' ? `（キー${$('key-value').textContent}）` : ''}`;
+  setText('print-error', '');
+  $('print-start').disabled = $('print-pdf').disabled = true;
+  document.title = name;
+  try {
+    const { browser, saved } = await api(`${path}?${new URLSearchParams({ name })}`, { method: 'POST' }, '/api');
+    if (browser) print();
+    if (saved) $('print-dialog').close();
+  } catch (e) {
+    setText('print-error', e.message);
+  } finally {
+    $('print-start').disabled = $('print-pdf').disabled = false;
+  }
+}
+
+function closePrint() {
+  $('print-sheet').replaceChildren();
+  $('print-preview').replaceChildren();
+  document.title = 'Stem Player';
+}
+
 async function load(song) {
   const key = shown;
   say('ステムを読み込んでいます…');
@@ -2573,6 +2729,15 @@ for (const id of ['master', 'click-volume']) {
   fill();
 }
 $('export').onclick = openExport;
+$('print').onclick = openPrint;
+$('print-show').onchange = () => changeSheet({ show: $('print-show').value });
+$('print-size').onchange = () => changeSheet({ size: $('print-size').value });
+$('print-sections').onchange = () => changeSheet({ sections: $('print-sections').checked });
+$('print-form').onsubmit = e => { e.preventDefault(); printSheet('/print'); };
+$('print-pdf').onclick = () => printSheet('/pdf');
+$('print-close').onclick = () => $('print-dialog').close();
+$('print-dialog').addEventListener('close', closePrint); // Esc で閉じたときも
+addEventListener('resize', scalePreview);
 $('stage-open').onclick = openStage;
 $('stage-close').onclick = closeStage;
 $('stage-prev').onclick = () => moveStageSong(-1);
@@ -2735,7 +2900,7 @@ $('folder').onchange = e => {
 };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
-  if (e.target.closest('aside, #key-dialog, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
+  if (e.target.closest('aside, #key-dialog, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog, #print-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
@@ -2755,7 +2920,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => {
   if (e.code === 'Space' && stage.open && e.target.tagName === 'BUTTON') return e.preventDefault(); // ステージでは、スペースは再生・停止だけ
   if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open
-    && !e.target.closest('aside, #key-dialog, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog')) e.preventDefault();
+    && !e.target.closest('aside, #key-dialog, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog, #print-dialog')) e.preventDefault();
 });
 
 addEventListener('pagehide', saveMixer);
@@ -2783,7 +2948,7 @@ const withSong = (run, can = () => true) => ({ can: () => !!currentSong() && can
 const changeRate = step => { player.setRate(Math.max(50, Math.min(150, Math.round(player.rate * 100) + step)) / 100); showTempo(); };
 const MENU = {
   settings: press('settings'),
-  add: press('add'), 'add-folder': press('add-folder'), 'setlist-new': press('setlist-new'), export: press('export'),
+  add: press('add'), 'add-folder': press('add-folder'), 'setlist-new': press('setlist-new'), export: press('export'), print: press('print'),
   'check-update': { can: () => true, run: checkUpdate },
   search: { can: () => true, run: () => { $('search').focus(); $('search').select(); } },
   rename: withSong(renameSong, song => song.status === 'done' && !song.syncing),

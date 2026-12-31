@@ -28,6 +28,7 @@ MENUS = [
         ("新しいセットリスト…", "setlist-new", "n", CMD),
         LINE,
         ("書き出す…", "export", "e", CMD),
+        ("印刷・PDF…", "print", "p", CMD),
         LINE,
         ("ウインドウを閉じる", "performClose:", "w", CMD),
     ]),

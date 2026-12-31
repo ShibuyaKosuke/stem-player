@@ -69,6 +69,7 @@
         <div role="group" aria-label="ステージと書き出し">
           <button id="stage-open" title="ライブ・リハーサル用の全画面表示。大きな文字のコードと歌詞、フットスイッチで曲を送れます">ステージ</button>
           <button id="export" title="聞いているとおりのミックス（ミュート・音量・パン・速度・キー）を、WAV・MP3・M4A で書き出します">書き出す</button>
+          <button id="print" disabled title="コードと歌詞を1つの譜面にまとめて、印刷するか PDF に保存します">印刷・PDF</button>
         </div>
       </div>
     </header>
@@ -334,6 +335,33 @@
     </div>
   </form>
 </dialog>
+<dialog id="print-dialog" aria-labelledby="print-dialog-title">
+  <form id="print-form">
+    <div class="options">
+      <h2 id="print-dialog-title">印刷・PDF</h2>
+      <label>載せるもの <select id="print-show">
+        <option value="both">コードと歌詞</option>
+        <option value="chords">コードだけ</option>
+        <option value="lyrics">歌詞だけ</option>
+      </select></label>
+      <label>文字の大きさ <select id="print-size">
+        <option value="normal">標準</option>
+        <option value="large">大きめ</option>
+        <option value="fit">1枚に収める</option>
+      </select></label>
+      <label class="check" id="print-sections-row"><input id="print-sections" type="checkbox"> 保存した区間の名前を入れる</label>
+      <p id="print-pages" role="status"></p>
+      <p id="print-note"></p>
+      <p id="print-error" role="alert"></p>
+      <div class="actions">
+        <button id="print-start" class="primary">印刷…</button>
+        <button id="print-pdf" type="button">PDF に保存…</button>
+        <button id="print-close" type="button">閉じる</button>
+      </div>
+    </div>
+    <div id="print-preview" tabindex="0" role="group" aria-label="譜面の見本"></div>
+  </form>
+</dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-dialog-title">
   <div class="body">
     <h2 id="settings-dialog-title">ライブラリの場所</h2>
@@ -378,8 +406,10 @@
   </div>
 </dialog>
 <div id="drop" hidden>曲やフォルダをここにドロップして追加</div>
+<div id="print-sheet" aria-hidden="true"></div>
 <script src="bars.js"></script>
 <script src="chords.js"></script>
+<script src="sheet.js"></script>
 <script src="tabedit.js"></script>
 <script src="lyricfit.js"></script>
 <script src="app.js"></script>

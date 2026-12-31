@@ -68,4 +68,14 @@ jobs:
           Write-Host "ショートカット: $($link.TargetPath) $($link.Arguments)"
           if (-not (Test-Path $link.TargetPath)) { throw "ショートカットの起動先がありません" }
       - run: uv run --frozen python -m unittest discover -v tests
+        env:
+          STEM_PLAYER_PRINT_OUT: ${{ runner.temp }}/print
+      # アプリのウィンドウから作った譜面の PDF と、印刷の画面の画像（tests/test_print.py）
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: print-${{ runner.os }}
+          path: ${{ runner.temp }}/print
+          if-no-files-found: ignore
+          retention-days: 7
       - run: uv run --frozen python tests/smoke_models.py

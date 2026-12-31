@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが通っていない
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
+import paper  # noqa: E402
 import updates  # noqa: E402
 from separator import EXPORT_FORMATS, TABS, ChangedElsewhere, Library, encode, usable_models  # noqa: E402
 from share import ABOUT, Share  # noqa: E402
@@ -32,6 +33,7 @@ DISCARDS = {"transcribe": "lyrics", "reset-lyrics": "lyrics", "tab": "tab", "res
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
          "/bars.js": ("bars.js", "text/javascript"),
          "/chords.js": ("chords.js", "text/javascript"),
+         "/sheet.js": ("sheet.js", "text/javascript"),
          "/tabedit.js": ("tabedit.js", "text/javascript"),
          "/lyricfit.js": ("lyricfit.js", "text/javascript"),
          "/engine.js": ("engine.js", "text/javascript"),
@@ -147,6 +149,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = url.path.strip("/").split("/")
         if url.path == "/api/export":
             return self.export(parse_qs(url.query))
+        if url.path in ("/api/print", "/api/pdf"):
+            return self.print_sheet(url.path == "/api/pdf", parse_qs(url.query))
         if url.path == "/api/songs":
             query = parse_qs(url.query)
             try:
@@ -352,6 +356,30 @@ class Handler(BaseHTTPRequestHandler):
             if not target:
                 return self.reply({"cancelled": True})
             shutil.move(str(out), target)
+        reveal_file(target)
+        return self.reply({"saved": target})
+
+    def print_sheet(self, pdf, query):
+        """画面に用意した譜面を印刷するか、保存先を選ばせて PDF に保存し、Finder で表示する。
+        アプリのウィンドウでないときと、印刷を画面の側に任せるときは { browser: true } を返す（画面が window.print() を使う）。"""
+        try:
+            name = safe_name(query["name"][0])
+        except KeyError as e:
+            return self.reply({"error": str(e)}, 400)
+        try:
+            if window is None or (not pdf and not paper.print_page(window, name)):
+                return self.reply({"browser": True})
+            if not pdf:
+                return self.reply({"ok": True})
+            target = choose_save_path(f"{name}.pdf")
+            if not target:
+                return self.reply({"cancelled": True})
+            with tempfile.TemporaryDirectory(prefix="stem-player-pdf-") as work:  # できてから、選んだ場所に置く
+                file = Path(work) / "sheet.pdf"
+                paper.save_pdf(window, name, file)
+                shutil.move(str(file), target)
+        except OSError as e:
+            return self.reply({"error": f"{'保存' if pdf else '印刷'}できませんでした（{e}）"}, 500)
         reveal_file(target)
         return self.reply({"saved": target})
 
