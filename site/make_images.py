@@ -276,6 +276,14 @@ def main():
             box = page.locator("#tab").bounding_box()  # コード・歌詞・タブ譜の所だけ
             save(page, "tab", {"x": 260, "y": 54, "width": 1100, "height": box["y"] + box["height"] - 54})
             page.click("#tab-toggle")
+            # 印刷・PDF の譜面（紙の上から、最後の行まで）
+            page.click("#print")
+            page.wait_for_selector("#print-preview .paper")
+            page.wait_for_timeout(300)
+            paper = page.locator("#print-preview .paper").first.bounding_box()
+            row = page.locator("#print-preview .sheet-row").last.bounding_box()
+            save(page, "print", {**paper, "height": row["y"] + row["height"] + 24 - paper["y"]})
+            page.keyboard.press("Escape")
             # 曲のメニュー（Wiki で使う。一覧の所だけ）
             page.click(f"[data-tool=more][data-for={SONGS[0][0]}]")
             page.hover("#rename")
