@@ -24,6 +24,7 @@ MENUS = [
         ("新しいセットリスト(&N)…", "setlist-new", "Ctrl+N"),
         LINE,
         ("書き出す(&E)…", "export", "Ctrl+E"),
+        ("印刷・PDF(&P)…", "print", "Ctrl+P"),
         LINE,
         ("終了(&X)", "window:close", "Alt+F4"),
     ]),

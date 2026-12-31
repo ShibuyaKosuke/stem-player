@@ -55,6 +55,10 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 
 「書き出す」で、聞いているとおり（ミュート・ソロ・音量・パン、速度・キー）に混ぜた音を、WAV・MP3・M4A で保存します。範囲は曲全体かリピートの区間、クリックも入れられます。ギター抜きなどのマイナスワン音源や、遅くした練習用の音源が作れます。
 
+### 印刷とPDF
+
+「印刷・PDF」で、コードと歌詞を A4 の譜面にまとめて、印刷するか PDF に保存します。コードだけ・歌詞だけ、文字の大きさ、1枚に収めるかを選べます。詳しくは Wiki の「印刷とPDF」。
+
 ### 曲の整理
 
 - 曲の一覧の上の検索欄で、曲名・アーティスト名で絞り込む（全角・半角、カタカナ・ひらがなの違いは区別しない）。並べ方は、追加が新しい順・古い順・曲名順・アーティスト順から選ぶ
@@ -113,6 +117,7 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 - `models/basic_pitch/` 採譜のモデル（[Basic Pitch](https://github.com/spotify/basic-pitch)、Apache License 2.0）
 - `models/stem_fission/` Stem Fission の推論のコード（Meta、MIT License）
 - `web/engine.js` 同期再生・リピート・速度とキーの変更・パン・カウントイン・クリック（AudioWorklet）
+- `web/sheet.js` 印刷と PDF の譜面の計算、`paper.py` 印刷と PDF の保存
 - `web/render.js` 書き出す音を、再生と同じエンジンで作る（Web Worker）
 - `web/bars.js` 検出した小節頭の乱れを直す計算と、リピートの前に数える拍の計算
 - `web/chords.js` コード名の表記・移調と、小節への割り当て

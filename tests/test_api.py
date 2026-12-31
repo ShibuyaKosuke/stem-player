@@ -501,6 +501,40 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(self.post("/api/export?format=wav&name=x", self.wav())[1], {"cancelled": True})
 
 
+    def test_print(self):
+        """アプリのウィンドウでないときは、印刷も PDF も画面の側に任せる。"""
+        for path in ("print", "pdf"):
+            self.assertEqual(self.post(f"/api/{path}?name=%E6%9B%B2")[:2], (200, {"browser": True}))
+            self.assertEqual(self.post(f"/api/{path}")[0], 400)
+        window = object()
+        with mock.patch.object(app, "window", window), mock.patch.object(app.paper, "print_page", return_value=True) as page:
+            self.assertEqual(self.post("/api/print?name=%E6%9B%B2")[1], {"ok": True})
+            page.assert_called_once_with(window, "曲")
+            page.return_value = False  # Windows では、画面の側（WebView2）が印刷の画面を出す
+            self.assertEqual(self.post("/api/print?name=%E6%9B%B2")[1], {"browser": True})
+            page.side_effect = OSError("プリンターなし")
+            self.assertEqual(self.post("/api/print?name=x")[:2], (500, {"error": "印刷できませんでした（プリンターなし）"}))
+
+    def test_save_pdf(self):
+        target = self.tmp / "保存先.pdf"
+        target.write_bytes(b"old")
+        with mock.patch.object(app, "window", object()), \
+                mock.patch.object(app, "choose_save_path", return_value=str(target)) as choose, \
+                mock.patch.object(app, "reveal_file") as reveal, \
+                mock.patch.object(app.paper, "save_pdf", side_effect=OSError("容量不足")) as save:
+            status, body, _ = self.post("/api/pdf?name=a%2Fb")
+            self.assertEqual((status, body), (500, {"error": "保存できませんでした（容量不足）"}))
+            self.assertEqual(target.read_bytes(), b"old", "作れなければ、前のファイルを残す")
+            reveal.assert_not_called()
+            save.side_effect = lambda window, title, path: path.write_bytes(b"%PDF")
+            self.assertEqual(self.post("/api/pdf?name=a%2Fb")[:2], (200, {"saved": str(target)}))
+            choose.assert_called_with("a_b.pdf")
+            reveal.assert_called_once_with(str(target))
+            self.assertEqual(target.read_bytes(), b"%PDF")
+            choose.return_value = None
+            self.assertEqual(self.post("/api/pdf?name=x")[1], {"cancelled": True})
+
+
 class HelperTest(unittest.TestCase):
     def test_safe_name(self):
         self.assertEqual(app.safe_name('a/b\\c:d*e?f"g<h>i|j'), "a_b_c_d_e_f_g_h_i_j")
