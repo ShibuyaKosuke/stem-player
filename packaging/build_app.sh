@@ -41,7 +41,8 @@ echo "== 使わない x264・x265（GPL）を、何もしないライブラリ�
 DYLIBS=$(echo "$RESOURCES"/python/lib/python*/site-packages/av/.dylibs)
 for codec in 264 265; do
     lib=$(ls "$DYLIBS"/libx$codec.*.dylib)
-    version=$(otool -l "$lib" | awk '/LC_ID_DYLIB/ {found=1} found && /current version/ {print $3; exit}')
+    # 途中で exit すると、まだ書いている otool が失敗して止まることがあるので、最後まで読む
+    version=$(otool -l "$lib" | awk '/LC_ID_DYLIB/ {found=1} found && /current version/ {print $3; found=0}')
     clang -dynamiclib -O2 -Wall -mmacosx-version-min=14.0 "-DX$codec" -install_name "@loader_path/$(basename "$lib")" \
         -current_version "$version" -compatibility_version "$version" -o "$lib" packaging/no_x26x.c
 done
