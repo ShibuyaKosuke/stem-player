@@ -742,16 +742,19 @@ class UiTest(unittest.TestCase):
         """「毎回カウント」を足しても、操作欄の段数が増えず、ボタンが欠けない。"""
         self.open_song()
         self.js("setLoopBars(1, 2)")
-        for width in (1280, 1440, 1500, 1680):
-            self.page.set_viewport_size({"width": width, "height": 820})
-            height = lambda: self.js("document.querySelector('#mixer > footer').offsetHeight")
-            shown = height()
-            box = self.page.locator("#loop-count").bounding_box()
-            self.assertGreaterEqual(box["width"], 30)
-            self.js("void (document.querySelector('#loop-count').style.display = 'none')")
-            hidden = height()
-            self.js("void (document.querySelector('#loop-count').style.display = '')")
-            self.assertEqual(shown, hidden, f"幅{width}で段が増えた")
+        footer = """[document.querySelector('#mixer > footer').offsetHeight, Math.round(
+            document.querySelector('.master').getBoundingClientRect().left
+            - document.querySelector('.master').previousElementSibling.getBoundingClientRect().right)]"""  # 高さと、右の余り
+        display = lambda value: self.js(f"void (document.querySelector('#loop-count').style.display = '{value}')")
+        for width in (1280, 1440, 1481, 1512, 1621, 1680):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 820})
+                self.assertGreaterEqual(self.page.locator("#loop-count").bounding_box()["width"], 30)
+                shown = self.js(footer)
+                display("none")
+                hidden = self.js(footer)
+                display("")
+                self.assertEqual(shown[0], hidden[0], f"段が増えた（[高さ, 余り]: {shown}、ボタンがなければ {hidden}）")
 
     # ---- タブ譜 ----
     def test_tab_edit(self):
