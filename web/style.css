@@ -387,5 +387,6 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #loop { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 1.8 13.2 4 11 6.2M13 4H5a2.5 2.5 0 0 0-2.5 2.5V8M5 14.2 2.8 12 5 9.8M3 12h8a2.5 2.5 0 0 0 2.5-2.5V8'/%3E%3C/svg%3E"); }
 #loop-count { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 2.5v4M6.3 2.5v4M9.7 2.5v4M13 2.5v6A2.5 2.5 0 0 1 10.5 11H3.5M5.7 8.8 3.5 11l2.2 2.2'/%3E%3C/svg%3E"); }
 .master { --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6v4H5l3.5 3V3L5 6zM11 6a3 3 0 0 1 0 4M12.8 4a5.6 5.6 0 0 1 0 8'/%3E%3C/svg%3E"); }
-@media (max-width:1480px) { #mixer > footer :is(#count-in, #metronome, #loop) { width:32px; padding:0; font-size:0; gap:0; } }
+/* 1段に収まらない幅では、文字を省いてアイコンだけにする */
+@media (max-width:1510px) { #mixer > footer :is(#count-in, #metronome, #loop) { width:32px; padding:0; font-size:0; gap:0; } }
 @media (max-width:1620px) { #mixer > footer #loop-count { width:32px; padding:0; font-size:0; gap:0; } }

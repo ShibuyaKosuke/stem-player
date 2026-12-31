@@ -746,7 +746,7 @@ class UiTest(unittest.TestCase):
             document.querySelector('.master').getBoundingClientRect().left
             - document.querySelector('.master').previousElementSibling.getBoundingClientRect().right)]"""  # 高さと、右の余り
         display = lambda value: self.js(f"void (document.querySelector('#loop-count').style.display = '{value}')")
-        for width in (1280, 1440, 1481, 1512, 1621, 1680):
+        for width in (1280, 1440, 1510, 1512, 1621, 1680):
             with self.subTest(width=width):
                 self.page.set_viewport_size({"width": width, "height": 820})
                 self.assertGreaterEqual(self.page.locator("#loop-count").bounding_box()["width"], 30)
