@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadModule } from './load.mjs';
 
-const { chordName, parseChord, chordLines } = loadModule('chords.js');
+const { chordName, songKeyName, songKeyText, parseChord, chordLines } = loadModule('chords.js');
 const chord = (root, suffix = '', bass = null) => ({ root, suffix, bass });
 
 test('キーに合わせて♯と♭を使い分ける', () => {
@@ -25,6 +25,25 @@ test('分数コードの低音は、ルートからの度数に合う文字で�
 test('移調すると、ルートと分数コードの低音が動く', () => {
   assert.equal(chordName(chord(0, '', 4), { root: 0, minor: false }, 1), 'D♭/F');
   assert.equal(chordName(chord(0, 'm7'), { root: 0, minor: false }, -3), 'Am7');
+});
+
+test('キーの名前は、そのキーのコード名と同じ♯・♭で書く', () => {
+  const names = minor => Array.from({ length: 12 }, (_, root) => songKeyName({ root, minor }));
+  assert.deepEqual(names(false), ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'].map(n => `${n} メジャー`));
+  assert.deepEqual(names(true), ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B'].map(n => `${n} マイナー`));
+  for (let root = 0; root < 12; root++) for (const minor of [false, true]) for (let shift = -6; shift <= 6; shift++) {
+    const key = { root, minor };
+    assert.equal(songKeyName(key, shift).split(' ')[0] + (minor ? 'm' : ''), chordName(chord(root, minor ? 'm' : ''), key, shift));
+  }
+});
+
+test('曲のキーは、推定か直したものかと、移調したあとのキーを書く', () => {
+  const A = { root: 9, minor: false }, Fsm = { root: 6, minor: true };
+  assert.equal(songKeyText(A), 'キー: A メジャー（推定）');
+  assert.equal(songKeyText(A, -1), 'キー: A → A♭ メジャー（推定）');
+  assert.equal(songKeyText(Fsm, 1, true), 'キー: F♯ → G マイナー');
+  assert.equal(songKeyText(null, 2), '');
+  assert.equal(songKeyText(undefined), '');
 });
 
 test('入力されたコード名を読み取る', () => {

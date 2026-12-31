@@ -222,17 +222,18 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 #setlists-checks label { display:flex; gap:8px; align-items:center; }
 #setlists-create { display:flex; gap:6px; }
 #setlists-create input { flex:1; }
-#chord-dialog { width:min(420px, 90vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
-#chord-dialog::backdrop { background:#0009; }
-#chord-form { display:grid; gap:12px; padding:18px 20px; }
-#chord-form h2 { font-size:15px; margin:0; }
-#chord-form p { margin:0; color:var(--dim); }
-#chord-form #chord-error { color:#ff9a8c; }
-#chord-form #chord-error:empty { display:none; }
-#chord-form label { display:grid; grid-template-columns:60px 1fr; align-items:center; }
+#chord-dialog, #key-dialog { width:min(420px, 90vw); padding:0; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; }
+#chord-dialog::backdrop, #key-dialog::backdrop { background:#0009; }
+#chord-form, #key-form { display:grid; gap:12px; padding:18px 20px; }
+#chord-form h2, #key-form h2 { font-size:15px; margin:0; }
+#chord-form p, #key-form p { margin:0; color:var(--dim); }
+#chord-form #chord-error, #key-form #song-key-error { color:#ff9a8c; }
+#chord-form #chord-error:empty, #key-form #song-key-error:empty { display:none; }
+#chord-form label, #key-form label { display:grid; grid-template-columns:60px 1fr; align-items:center; }
 #chord-name { font:inherit; font-size:16px; padding:6px 8px; min-width:0; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; }
-#chord-form .actions { display:flex; gap:8px; }
-#chord-reset { margin-right:auto; }
+#chord-form .actions, #key-form .actions { display:flex; gap:8px; }
+#key-form label { grid-template-columns:76px 1fr; }
+#chord-reset, #song-key-reset { margin-right:auto; }
 #lyrics { padding:0 20px 12px; display:flex; align-items:center; gap:12px; color:var(--dim); min-height:52px; }
 #lyrics-lines { flex:1; min-width:0; display:grid; }
 #lyrics .line { background:none; border:0; padding:0; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:text; -webkit-user-select:text; }
@@ -327,8 +328,8 @@ input[type=number] { font:inherit; width:54px; padding:4px 2px 4px 6px; backgrou
 /* 右端の操作: 小節・コード・歌詞・タブ譜で、幅と高さと右端をそろえる */
 #mixer { --side:290px; --side-button:calc((var(--side) - 6px) / 2); }
 @media (max-width:1050px) { #mixer { --side:232px; } }
-#set-first, #reset-bars, #chord-edit, #lyrics-all, #tab-edit, #tab-redo { height:28px; padding:0 10px; font-size:12px; color:#c3cad1; background:#22272d; }
-#set-first:hover, #reset-bars:hover, #chord-edit:hover, #lyrics-all:hover, #tab-edit:hover, #tab-redo:hover { background:#353c45; color:var(--text); }
+#set-first, #reset-bars, #song-key, #chord-edit, #lyrics-all, #tab-edit, #tab-redo { height:28px; padding:0 10px; font-size:12px; color:#c3cad1; background:#22272d; }
+#set-first:hover, #reset-bars:hover, #song-key:hover, #chord-edit:hover, #lyrics-all:hover, #tab-edit:hover, #tab-redo:hover { background:#353c45; color:var(--text); }
 #chord-edit, #lyrics-all { width:var(--side-button); flex:none; }
 .fix { font-size:12px; }
 #scale, #tab-tuning, #tab-capo { -webkit-appearance:none; appearance:none; height:28px; padding:0 24px 0 10px; font-size:12px; color:#c3cad1; text-overflow:ellipsis;

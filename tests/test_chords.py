@@ -147,6 +147,38 @@ class JobTest(unittest.TestCase):
         library.edit_chords(SONG_ID, 0, 7, reset=True)
         self.assertEqual(names(library.chords(SONG_ID)), [(0, "", None)] * 4 + [(9, "m", None)] * 4)
 
+    def test_key_edit_survives_restart_and_resets(self):
+        library = self.open()
+        estimated = library.chords(SONG_ID)["key"]
+        self.assertFalse(library.chords(SONG_ID)["key_edited"])
+        self.assertTrue(library.edit_key(SONG_ID, {"root": 9, "minor": True}))
+        library = self.open(chords="done")
+        data = library.chords(SONG_ID)
+        self.assertEqual((data["key"], data["key_edited"]), ({"root": 9, "minor": True}, True))
+        self.assertTrue(library.edit_key(SONG_ID))
+        data = library.chords(SONG_ID)
+        self.assertEqual((data["key"], data["key_edited"]), (estimated, False))
+        self.assertTrue(library.edit_key(SONG_ID), "直していない曲を戻しても、何も起きない")
+
+    def test_key_of_old_or_broken_files(self):
+        library = self.open()
+        path = self.folder / "chords.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        estimated = data["key"]
+        for broken in ("{", "[]", '{"root": 12, "minor": false}', '{"root": 0}', '{"root": true, "minor": false}'):
+            (self.folder / "key_edit.json").write_text(broken, encoding="utf-8")
+            result = library.chords(SONG_ID)
+            self.assertEqual((result["key"], result["key_edited"]), (estimated, False), broken)
+        (self.folder / "key_edit.json").unlink()
+        for old in ({**data, "key": None}, {"chords": data["chords"]}):  # キーがわからない曲
+            path.write_text(json.dumps(old), encoding="utf-8")
+            result = library.chords(SONG_ID)
+            self.assertEqual((result.get("key"), len(result["chords"])), (None, len(data["chords"])))
+        for bad in ({"root": 12, "minor": False}, {"root": 0, "minor": 1}, {"root": 0}):
+            with self.assertRaises(ValueError):
+                library.edit_key(SONG_ID, bad)
+        self.assertFalse(library.edit_key("unknown", {"root": 0, "minor": False}))
+
     def test_invalid_edit(self):
         library = self.open()
         good = {"root": 0, "suffix": "", "bass": None}

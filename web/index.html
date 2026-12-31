@@ -80,6 +80,7 @@
         <span id="counter"><b id="bar">–</b> <span id="bar-total"></span></span>
         <span id="beat"></span>
         <span id="bpm"></span>
+        <button id="song-key" hidden title="曲のキー。違っていたら、クリックして直せます"></button>
         <span class="fix">
           <button id="set-first" title="再生位置にいちばん近い拍を、1小節目の1拍目にします">ここを1小節目にする</button>
           <label>小節数 <select id="scale"><option value="0.5">半分</option><option value="1">検出どおり</option><option value="2">2倍</option></select></label>
@@ -219,6 +220,19 @@
     <div class="actions">
       <button id="chord-reset" type="button" title="選んだ範囲の修正を取り消します">検出結果に戻す</button>
       <button id="chord-cancel" type="button">キャンセル</button>
+      <button class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="key-dialog" aria-labelledby="key-dialog-title">
+  <form id="key-form">
+    <h2 id="key-dialog-title">曲のキーを直す</h2>
+    <p>自動で推定したキーは、間違うことがあります。C メジャーと A マイナーのように、同じ音を使うキーは特に取り違えやすいです。直すと、コード名の ♯ と ♭ も、そのキーに合わせて書きます。</p>
+    <label>元のキー <select id="song-key-select"></select></label>
+    <p id="song-key-error" role="alert"></p>
+    <div class="actions">
+      <button id="song-key-reset" type="button" title="直したキーを捨てて、推定したキーに戻します">推定に戻す</button>
+      <button id="song-key-cancel" type="button">キャンセル</button>
       <button class="primary">保存</button>
     </div>
   </form>

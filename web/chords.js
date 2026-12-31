@@ -16,6 +16,19 @@ function chordName(chord, key, shift = 0) {
   return root + chord.suffix + (chord.bass == null ? '' : '/' + bassName(root, mod12(chord.bass + shift), names));
 }
 
+/** キーの名前。「A メジャー」「F♯ マイナー」。♯と♭は、そのキーのコード名と同じ書き方にする。 */
+function songKeyName(key, shift = 0) {
+  const root = mod12(key.root + shift), major = mod12(root + (key.minor ? 3 : 0));
+  return (FLAT_KEYS.includes(major) ? FLAT_NAMES : SHARP_NAMES)[root] + (key.minor ? ' マイナー' : ' メジャー');
+}
+
+/** 画面に出す曲のキー。移調していれば元のキーも書く（「キー: A → B♭ メジャー」）。editedは手で直したキーか。わからなければ空。 */
+function songKeyText(key, shift = 0, edited = false) {
+  if (!key) return '';
+  const from = shift ? `${songKeyName(key).split(' ')[0]} → ` : '';
+  return `キー: ${from}${songKeyName(key, shift)}${edited ? '' : '（推定）'}`;
+}
+
 /** 分数コードの低音の名前。D7の3度ならG♭でなくF♯のように、ルートから数えた度数に合う文字で書く。 */
 function bassName(root, bass, names) {
   const letters = 'CDEFGAB', pitch = [0, 2, 4, 5, 7, 9, 11];
@@ -62,4 +75,4 @@ function chordLines(bars, beats, chords) {
   return [...lines.keys()].sort((a, b) => a - b).map(k => lines.get(k));
 }
 
-if (typeof module !== 'undefined') module.exports = { chordName, parseChord, sameChord, chordLines };
+if (typeof module !== 'undefined') module.exports = { chordName, songKeyName, songKeyText, parseChord, sameChord, chordLines };

@@ -285,6 +285,12 @@ def read_json(path, label, kind):
     raise ValueError(f"{label}のファイル（{path.name}）を読めません。同期の途中なら、終わってからもう一度試してください")
 
 
+def is_key(key):
+    """曲のキー（{ root, minor }）として正しい値か。"""
+    root = key.get("root")
+    return isinstance(root, int) and not isinstance(root, bool) and 0 <= root < 12 and isinstance(key.get("minor"), bool)
+
+
 def clean_mixer(data):
     """ミキサーの値を確かめる。{ rate, key, tracks: { パート: { volume, pan, mute } } }"""
     try:
@@ -678,10 +684,14 @@ class Library:
                 return None
             data = json.loads((LIBRARY / song_id / "chords.json").read_text(encoding="utf-8"))
             edits = self._chord_edits(song_id)
+            key = self._key_edit(song_id)
         for i, chord in edits.items():
             if i < len(data["chords"]):
                 data["chords"][i] = chord
         data["edited"] = sorted(i for i in edits if i < len(data["chords"]))
+        data["key_edited"] = key is not None
+        if key:
+            data["key"] = key
         return data
 
     # ---- 操作 ----
@@ -776,6 +786,20 @@ class Library:
                 else:
                     edits[i] = chord
             self._write(LIBRARY / song_id / "chord_edits.json", edits)
+        return True
+
+    def edit_key(self, song_id, key=None):
+        """曲のキー（{ root, minor }）を手で直す。Noneなら推定したキーに戻す。"""
+        if key is not None and not is_key(key):
+            raise ValueError("キーの値が正しくありません")
+        with self.lock:
+            if self.chords(song_id) is None:
+                return False
+            path = LIBRARY / song_id / "key_edit.json"
+            if key is None:
+                path.unlink(missing_ok=True)
+            else:
+                self._write(path, key)
         return True
 
     def transcribe(self, song_id, resume=False):
@@ -1207,6 +1231,14 @@ class Library:
         """手で直したコード。{ 拍の番号: コード }"""
         path = LIBRARY / song_id / "chord_edits.json"
         return {int(i): chord for i, chord in json.loads(path.read_text(encoding="utf-8")).items()} if path.exists() else {}
+
+    def _key_edit(self, song_id):
+        """手で直したキー。なければ None。読めなければ（同期の途中など）、推定したキーを出せるので、ないものとする。"""
+        try:
+            key = read_json(LIBRARY / song_id / "key_edit.json", "キー", dict)
+        except ValueError:
+            return None
+        return {"root": key["root"], "minor": key["minor"]} if key and is_key(key) else None
 
     def _worker(self):
         while True:

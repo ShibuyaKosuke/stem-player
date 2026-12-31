@@ -233,6 +233,16 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply({"ok": True})
                 except (KeyError, ValueError) as e:
                     return self.reply({"error": str(e)}, 400)
+            if action == "key":  # mode: set（root と minor のキーにする）/ reset（推定に戻す）
+                try:
+                    query = {k: v[0] for k, v in parse_qs(url.query).items()}
+                    if query["mode"] not in ("set", "reset"):
+                        raise ValueError("不明な操作です")
+                    key = {"root": int(query["root"]), "minor": query["minor"] == "1"} if query["mode"] == "set" else None
+                    if library.edit_key(song_id, key):
+                        return self.reply({"ok": True})
+                except (KeyError, ValueError) as e:
+                    return self.reply({"error": str(e)}, 400)
             if action == "lyrics":
                 try:
                     body = self.read_json()

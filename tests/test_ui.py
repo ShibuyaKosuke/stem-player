@@ -401,6 +401,28 @@ class UiTest(unittest.TestCase):
         current = self.js("document.querySelector('#chord-lines [aria-current=true]')?.textContent")
         self.assertEqual(current, "Am", "3小節目（4〜6秒）は Am")
 
+    def test_song_key(self):
+        self.open_song()
+        self.page.wait_for_selector("#song-key")
+        self.assertEqual(self.text("#song-key"), "キー: C メジャー（推定）")
+        self.page.click("#key-down")
+        self.assertEqual(self.text("#song-key"), "キー: C → B メジャー（推定）")
+        self.page.click("#song-key")
+        self.assertEqual(self.page.input_value("#song-key-select"), "0:0", "移調していても、元のキーを直す")
+        self.assertTrue(self.page.is_disabled("#song-key-reset"))
+        self.page.select_option("#song-key-select", label="F メジャー")
+        self.page.click("#key-form .primary")
+        self.page.wait_for_function("document.querySelector('#song-key').textContent === 'キー: F → E メジャー'")
+        self.assertEqual(self.song_file("key_edit.json"), {"root": 5, "minor": False})
+        self.page.click("#key-value")
+        self.assertEqual(self.text("#song-key"), "キー: F メジャー")
+        self.page.click("#song-key")
+        self.page.click("#song-key-reset")
+        self.page.wait_for_function("document.querySelector('#song-key').textContent === 'キー: C メジャー（推定）'")
+        self.assertIsNone(self.song_file("key_edit.json"))
+        self.js("chords.data.key = null; showKey()")
+        self.assertFalse(self.page.is_visible("#song-key"), "キーがわからない曲では出さない")
+
     def test_paste_lyrics(self):
         self.open_song()
         self.page.wait_for_selector("#lyrics-all")

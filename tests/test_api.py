@@ -171,6 +171,18 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.post(f"/api/songs/{SONG}/adjust?first=x&scale=1")[0], 400)
         self.assertEqual(self.post(f"/api/songs/{SONG}/adjust")[0], 400)
 
+    def test_key(self):
+        path = f"/api/songs/{SONG}"
+        self.assertEqual(self.post(f"{path}/key?mode=set&root=9&minor=1")[0], 200)
+        chords = self.get(f"{path}/chords")[1]
+        self.assertEqual((chords["key"], chords["key_edited"]), ({"root": 9, "minor": True}, True))
+        for query in ("mode=other", "mode=set", "mode=set&root=12&minor=0", "mode=set&root=x&minor=0", ""):
+            self.assertEqual(self.post(f"{path}/key?{query}")[0], 400, query)
+        self.assertEqual(self.post(f"{path}/key?mode=reset")[0], 200)
+        chords = self.get(f"{path}/chords")[1]
+        self.assertEqual((chords["key"], chords["key_edited"]), ({"root": 0, "minor": False}, False))
+        self.assertEqual(self.post("/api/songs/unknown/key?mode=reset")[0], 404)
+
     def test_chords(self):
         path = f"/api/songs/{SONG}/chords"
         self.assertEqual(self.post(f"{path}?mode=set&from=0&to=3&root=2&suffix=m7&bass=9")[0], 200)
