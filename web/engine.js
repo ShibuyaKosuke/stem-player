@@ -59,7 +59,7 @@ class StemEngine {
     this.fade = null;
     this.pending = null;
     this.count = null;
-    this.held = null; // 曲の音が消えるのを待っているカウントイン { sample, clicks }
+    this.held = null; // 曲の音が消えるのを待っているカウントイン { sample, clicks, looping }
     this.clicks = []; // 鳴っているクリック { from: 鳴り始めからのサンプル数（負ならまだ）, freq }
     this.metronome = null;
     this.loop = null;
@@ -100,25 +100,33 @@ class StemEngine {
   markLoop() { this.inLoop = !!this.loop && this.ideal < this.loop.end; }
 
   seek(sample) {
+    // リピートの前に数え始めたことが画面へ伝わる前の移動。数えるのをやめて、移動先から続ける
+    if (this.held?.looping || this.count?.looping) { this.playing = true; this.held = this.count = null; }
+    this.jump(sample);
+  }
+
+  jump(sample) {
     if (this.gate === 0) { this.fade = null; this.pending = null; this.place(sample); }
     else this.pending = sample; // 鳴っている間はクロスフェードで移る
   }
 
   /** 再生を始める。clicks（{ at: 曲の時間軸での位置, number: 何拍目か }）があれば、先に鳴らしてから曲に入る。
-     atは開始位置より前（負でもよい）。曲と同じ時間軸で進めるので、途中で速度を変えても拍は合う。 */
-  play(sample, clicks = null) {
+     atは開始位置より前（負でもよい）。曲と同じ時間軸で進めるので、途中で速度を変えても拍は合う。
+     loopingは、sampleがリピートの区間の頭のとき。途切れずに戻るときと同じように、鳴らし始めのフェードを
+     区間の頭より前に済ませ、頭の打音を削らない。 */
+  play(sample, clicks = null, looping = false) {
     this.ended = false;
     this.held = null;
     if (clicks?.length && this.gate > 0) { // 鳴っている途中から数え始めると、音が急に切れてプツッと鳴る。音を絞り、消えてから数える
       this.playing = false;
-      this.held = { sample, clicks };
+      this.held = { sample, clicks, looping };
       return;
     }
     this.playing = true;
     if (clicks?.length) {
-      this.count = { clicks, next: 0, at: clicks[0].at, end: sample };
+      this.count = { clicks, next: 0, at: clicks[0].at, end: sample, looping };
     } else this.count = null;
-    this.seek(sample);
+    this.jump(sample);
   }
 
   pause() { this.playing = false; this.count = null; this.held = null; }
@@ -129,10 +137,14 @@ class StemEngine {
   /** カウントを進め、進んだサンプル数を返す。 */
   advanceCount(at, room) {
     const { count } = this, click = count.clicks[count.next];
-    const wait = ((click ? Math.min(click.at, count.end) : count.end) - count.at) / this.rate;
+    const end = count.looping ? count.end - GATE * this.rate : count.end;
+    const wait = ((click ? Math.min(click.at, end) : end) - count.at) / this.rate;
     if (wait < 0.5) {
       if (click) { this.clicks.push({ from: -at, freq: click.number === 1 ? ACCENT : BEAT }); count.next++; }
-      else this.count = null;
+      else {
+        this.count = null;
+        if (count.looping) this.place(end);
+      }
       return 0;
     }
     const step = Math.min(room, Math.round(wait));
@@ -154,6 +166,7 @@ class StemEngine {
     if (this.clicks.length) this.clicks = this.clicks.filter(c => c.from < CLICK);
   }
 
+  /** loopは { start, end, clicks }。clicks（playと同じ形）があれば、くり返すたびに、区間の終わりで曲を止めて数えてから頭に入る。 */
   setLoop(loop) { this.loop = loop; this.markLoop(); }
 
   setRate(rate) { this.rate = rate; }
@@ -233,7 +246,7 @@ class StemEngine {
     while (at < total) {
       if (!this.playing && this.gate === 0) {
         if (!this.held) return;
-        this.play(this.held.sample, this.held.clicks);
+        this.play(this.held.sample, this.held.clicks, this.held.looping);
       }
       if (this.count) { at += this.advanceCount(at, total - at); continue; }
       if (this.pending != null && !this.fade) {
@@ -243,7 +256,13 @@ class StemEngine {
         this.markLoop();
       }
       let count = total - at;
-      if (this.inLoop && this.pending == null) {
+      if (this.held?.looping) count = Math.min(count, Math.ceil(this.gate * GATE)); // 消えた瞬間から数える
+      if (this.inLoop && this.pending == null && this.loop.clicks?.length) {
+        // 音がちょうど区間の終わりで消えるよう、少し手前から絞り始める。最初のクリックが区間の終わりに来る
+        const left = (this.loop.end - GATE * this.rate - this.ideal) / this.rate;
+        if (this.playing && left < 0.5) { this.play(this.loop.start, this.loop.clicks, true); continue; }
+        if (this.playing) count = Math.min(count, Math.max(1, Math.round(left)));
+      } else if (this.inLoop && this.pending == null) {
         // つなぎが終わった瞬間に区間の頭が来るよう、少し手前から移り始める
         const left = (this.loop.end - JUMP_FADE * this.rate - this.ideal) / this.rate;
         if (left < 0.5) {
@@ -312,6 +331,7 @@ class StemEngine {
 }
 
 if (typeof registerProcessor === 'function') {
+  const scaled = beats => beats?.map(b => ({ ...b, at: b.at * RATE })); // 秒からサンプル位置へ
   registerProcessor('stem-engine', class extends AudioWorkletProcessor {
     constructor() {
       super();
@@ -323,14 +343,14 @@ if (typeof registerProcessor === 'function') {
         if (data.ticket) this.ticket = data.ticket;
         if (data.type === 'load') e.load(data.stems, data.onsets, data.length);
         else if (data.type === 'gains') e.stems.forEach((s, i) => { s.target = data.gains[i]; s.panTarget = data.pans?.[i] ?? 0; });
-        else if (data.type === 'play') e.play(data.at * RATE, data.clicks?.map(c => ({ ...c, at: c.at * RATE })));
+        else if (data.type === 'play') e.play(data.at * RATE, scaled(data.clicks), data.looping);
         else if (data.type === 'pause') e.pause();
         else if (data.type === 'seek') e.seek(data.at * RATE);
         else if (data.type === 'rate') e.setRate(data.rate);
         else if (data.type === 'pitch') e.setPitch(data.semitones);
-        else if (data.type === 'metronome') e.setMetronome(data.beats?.map(b => ({ ...b, at: b.at * RATE })));
+        else if (data.type === 'metronome') e.setMetronome(scaled(data.beats));
         else if (data.type === 'click-volume') e.clickVolume = data.volume;
-        else if (data.type === 'loop') e.setLoop(data.loop && { start: data.loop.start * RATE, end: data.loop.end * RATE });
+        else if (data.type === 'loop') e.setLoop(data.loop && { start: data.loop.start * RATE, end: data.loop.end * RATE, clicks: scaled(data.loop.clicks) });
       };
     }
     process(_, [out]) {

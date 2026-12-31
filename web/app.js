@@ -63,6 +63,7 @@ const player = {
   node: null, ticket: 0, tracks: [], duration: 0, position: 0, playing: false, rate: 1, key: 0,
   loop: null, // { start, end, on } 秒
   countIn: false, count: 0, // カウントインを使うか / 今カウント中の拍（0: カウント中でない）
+  loopCount: false, // リピートの区間の頭に入る前に、くり返しのたびに数えるか
   metronome: false, // クリックを鳴らすか。曲を切り替えても引き継ぐ
   send(type, data = {}, transfer = []) {
     this.node?.postMessage({ type, ticket: ++this.ticket, ...data }, transfer);
@@ -78,13 +79,20 @@ const player = {
     this.start();
   },
   start() {
-    const plan = this.countIn ? planCountIn(this.position) : null;
+    const looping = this.loopCount && this.atLoopStart(this.position) ? this.loopPlan() : null;
+    const plan = looping ?? (this.countIn ? planCountIn(this.position) : null);
     if (plan) this.position = plan.start;
     this.count = plan ? 1 : 0;
-    this.send('play', { at: this.position, clicks: plan?.clicks });
+    this.send('play', { at: this.position, clicks: plan?.clicks, looping: !!looping });
   },
-  /** 戻る操作。再生中に曲の頭まで戻ったら、頭から再生するときと同じように数えてから入る。 */
-  back(seconds) { this.seek(seconds, this.countIn && seconds <= 0); },
+  atLoopStart(t) { return !!this.loop?.on && Math.abs(t - this.loop.start) < 0.05; },
+  /** リピートの区間の頭に入る前の、数え方と入る位置（planCountIn と同じ形）。 */
+  loopPlan() {
+    const clicks = loopClicks(bars.list, this.loop.start);
+    return clicks && { start: this.loop.start, clicks };
+  },
+  /** 戻る操作。再生中に曲やリピートの区間の頭まで戻ったら、頭から再生するときと同じように数えてから入る。 */
+  back(seconds) { this.seek(seconds, (this.countIn && seconds <= 0) || (this.loopCount && this.atLoopStart(Math.max(0, seconds)))); },
   seek(seconds, countingIn = false) {
     this.position = Math.max(0, Math.min(this.duration, seconds));
     if (this.playing && (this.count || countingIn)) this.start(); // カウント中に移動したら、移動先に合わせて数え直す
@@ -104,9 +112,14 @@ const player = {
   },
   setLoop(loop) {
     this.loop = loop;
-    this.send('loop', { loop: loop?.on ? { start: loop.start, end: loop.end } : null });
-    if (loop?.on && (this.position < loop.start || this.position >= loop.end)) this.seek(loop.start);
+    this.sendLoop();
+    if (loop?.on && (this.position < loop.start || this.position >= loop.end)) this.seek(loop.start, this.loopCount);
   },
+  sendLoop() {
+    const { loop } = this;
+    this.send('loop', { loop: loop?.on ? { start: loop.start, end: loop.end, clicks: this.loopCount ? this.loopPlan()?.clicks : null } : null });
+  },
+  setLoopCount(on) { this.loopCount = on; this.sendLoop(); },
   unload() {
     if (!this.tracks.length) return;
     saveMixer(); // 動かした直後に曲を切り替えても残す
@@ -300,6 +313,7 @@ function rebuildBars() {
   setText('bar-total', `/ ${bars.list.at(-1)?.number ?? 0} 小節`);
   showBars();
   player.sendMetronome();
+  if (player.loop?.on) player.sendLoop(); // 数える拍を、新しい小節に合わせる
   showLoop();
   if (sections.list) showSections(); // 区間の小節番号を表示し直す
   rebuildChords();
@@ -331,7 +345,7 @@ function showBars() {
   const song = currentSong(), ready = bars.list.length > 0;
   $('bars-ready').hidden = !ready;
   $('analyze').hidden = song?.beats !== 'error';
-  $('count-in').disabled = !ready;
+  $('count-in').disabled = $('loop-count').disabled = !ready;
   $('metronome').disabled = !ready;
   $('metronome').title = ready ? 'クリック（K）。拍に合わせてクリックを鳴らします。小節の1拍目は高い音です'
     : 'クリック（K）。拍を検出できた曲で使えます';
@@ -1231,7 +1245,7 @@ function applySection(i) {
   const section = sections.list?.[i];
   if (!section) return;
   changeLoop({ start: section.start, end: section.end, on: true });
-  player.seek(section.start);
+  player.seek(section.start, player.loopCount);
 }
 
 /** 区間を変える。change は保存されている最新の一覧を受け取って、新しい一覧を返す。
@@ -1311,6 +1325,12 @@ function toggleCountIn() {
   if ($('count-in').disabled) return;
   player.countIn = !player.countIn;
   $('count-in').setAttribute('aria-pressed', player.countIn);
+}
+
+function toggleLoopCount() {
+  if ($('loop-count').disabled) return;
+  player.setLoopCount(!player.loopCount);
+  $('loop-count').setAttribute('aria-pressed', player.loopCount);
 }
 
 function toggleLoop() {
@@ -2566,6 +2586,7 @@ $('play').onclick = () => player.toggle();
 $('rewind').onclick = () => player.back(0);
 $('master').oninput = e => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.01);
 $('count-in').onclick = toggleCountIn;
+$('loop-count').onclick = toggleLoopCount;
 // 音量のつまみの左側を塗る（標準の見た目を使わないので、割合をCSSへ渡す）
 for (const id of ['master', 'click-volume']) {
   const input = $(id), fill = () => input.style.setProperty('--fill', (input.value - input.min) / (input.max - input.min));
@@ -2744,7 +2765,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowLeft' && !slider) e.shiftKey ? player.back(player.position - 5) : moveBar(-1);
   else if (e.key === 'ArrowRight' && !slider) e.shiftKey ? player.seek(player.position + 5) : moveBar(1);
   else if (e.code === 'KeyL') toggleLoop();
-  else if (e.code === 'KeyC') toggleCountIn();
+  else if (e.code === 'KeyC') e.shiftKey ? toggleLoopCount() : toggleCountIn();
   else if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey && sections.list?.[e.code.slice(5) - 1]) applySection(e.code.slice(5) - 1);
   else if (e.code === 'KeyK') toggleMetronome();
   else if (e.key === 'Home' && !slider) player.back(0);
@@ -2797,7 +2818,7 @@ const MENU = {
   rewind: playing(() => player.back(0)),
   'bar-back': playing(() => moveBar(-1)), 'bar-forward': playing(() => moveBar(1)),
   back: playing(() => player.back(player.position - 5)), forward: playing(() => player.seek(player.position + 5)),
-  loop: press('loop', { on: pressed('loop') }),
+  loop: press('loop', { on: pressed('loop') }), 'loop-count': press('loop-count', { on: pressed('loop-count') }),
   section: { can: () => canPress('section') },
   'section-save': { can: () => canPress('section') && !!player.loop, run: addSection },
   'section-manage': { can: () => canPress('section') && sections.list?.length > 0, run: openSections },
@@ -2814,7 +2835,7 @@ const MENU = {
   'tab-bass': press('tab-bass', { on: () => canPress('tab-bass') && pressed('tab-bass')() }),
   stage: { can: () => stage.open || canPress('stage-open'), on: () => stage.open, run: () => stage.open ? closeStage() : openStage() },
 };
-const IN_STAGE = new Set(['play', 'rewind', 'bar-back', 'bar-forward', 'back', 'forward', 'loop', 'section', 'count-in', 'metronome', 'stage']);
+const IN_STAGE = new Set(['play', 'rewind', 'bar-back', 'bar-forward', 'back', 'forward', 'loop', 'loop-count', 'section', 'count-in', 'metronome', 'stage']);
 
 /** 今、その操作をできるか。名前の入力などの画面を開いている間は、後ろの操作をさせない。 */
 const canRun = name => !document.querySelector('dialog[open]') && (!stage.open || IN_STAGE.has(name)) && !!MENU[name].can();
