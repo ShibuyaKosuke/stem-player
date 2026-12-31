@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlencode, urlparse
 
 # 渡すファイル。元の曲（source.*）は渡さない。ここにないものは、要求されても断る
-FILES = ("meta.json", "beats.json", "chords.json", "chord_edits.json", "lyrics.json", "lyrics_edits.json",
+FILES = ("meta.json", "beats.json", "chords.json", "chord_edits.json", "key_edit.json", "lyrics.json", "lyrics_edits.json",
          "tab.json", "tab_edits.json", "bass_tab.json", "bass_tab_edits.json", "sections.json", "mixer.json")
 ABOUT = "https://shibuyakosuke.github.io/stem-player/#mobile"  # アプリの説明（紹介ページ）
 IDLE = 600  # 画面からの確認も、アプリからの要求も、この秒数なければ閉じる（画面が閉じられずに消えたとき）

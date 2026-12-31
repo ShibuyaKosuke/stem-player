@@ -317,6 +317,13 @@ function showKey() {
   setText('key-value', key > 0 ? `+${key}` : key < 0 ? `−${-key}` : '0');
   $('key-down').disabled = key <= -MAX_KEY;
   $('key-up').disabled = key >= MAX_KEY;
+  showSongKey();
+}
+/** 曲のキー。推定したキー（直していれば、直したキー）が、今の移調でどのキーになるかを出す。わからない曲では出さない。 */
+function showSongKey() {
+  const text = songKeyText(chords.data?.key, player.key, chords.data?.key_edited);
+  $('song-key').hidden = !text;
+  setText('song-key', text);
 }
 function changeKey(key) { player.setKey(key); showKey(); syncTab(); }
 
@@ -378,7 +385,7 @@ async function loadChords(song) {
 async function syncChords() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
-  if (chords.songId !== song.id) { chords.songId = song.id; chords.data = null; $('chord-dialog').close(); rebuildChords(); }
+  if (chords.songId !== song.id) { chords.songId = song.id; chords.data = null; $('chord-dialog').close(); $('key-dialog').close(); rebuildChords(); }
   if (song.chords !== 'done' && chords.data) { chords.data = null; rebuildChords(); }
   const ready = chords.lines.length > 0;
   $('chords').hidden = song.beats !== 'done' || (!!chords.data && !ready);
@@ -394,6 +401,7 @@ async function syncChords() {
 function rebuildChords() {
   chords.lines = chords.data && bars.data ? chordLines(bars.list, bars.data.beats, chords.data.chords) : [];
   chords.shown = chords.current = null;
+  showSongKey();
 }
 
 /** 今の行と次の行を表示し、今のコードを目立たせる。 */
@@ -453,6 +461,24 @@ function openChordEdit() {
   $('chord-error').textContent = '';
   $('chord-dialog').showModal();
   $('chord-name').select();
+}
+
+/** 曲のキーを直す。選ぶのは、移調する前の元のキー。 */
+function openKeyEdit() {
+  const { key, key_edited: edited } = chords.data;
+  $('song-key-select').value = `${key.root}:${key.minor ? 1 : 0}`;
+  $('song-key-reset').disabled = !edited;
+  $('song-key-error').textContent = '';
+  $('key-dialog').showModal();
+}
+
+async function saveKey(mode) {
+  const { songId } = chords, [root, minor] = $('song-key-select').value.split(':');
+  try {
+    await api(`/${songId}/key?${new URLSearchParams(mode === 'set' ? { mode, root, minor } : { mode })}`, { method: 'POST' });
+    $('key-dialog').close();
+    if (currentSong()?.id === songId) await loadChords(currentSong());
+  } catch (e) { $('song-key-error').textContent = e.message; }
 }
 
 async function saveChord(mode) {
@@ -2589,6 +2615,15 @@ $('chord-edit').onclick = openChordEdit;
 $('chord-form').onsubmit = e => { e.preventDefault(); saveChord('set'); };
 $('chord-reset').onclick = () => saveChord('reset');
 $('chord-cancel').onclick = () => $('chord-dialog').close();
+for (const [label, minor] of [['メジャー', 0], ['マイナー', 1]]) {
+  const group = Object.assign(document.createElement('optgroup'), { label });
+  for (let root = 0; root < 12; root++) group.append(new Option(songKeyName({ root, minor: !!minor }), `${root}:${minor}`));
+  $('song-key-select').append(group);
+}
+$('song-key').onclick = openKeyEdit;
+$('key-form').onsubmit = e => { e.preventDefault(); saveKey('set'); };
+$('song-key-reset').onclick = () => saveKey('reset');
+$('song-key-cancel').onclick = () => $('key-dialog').close();
 $('transcribe').onclick = transcribe;
 $('lyrics-toggle').onclick = () => { lyrics.hidden = !lyrics.hidden; syncLyrics(); };
 $('lyrics-retry').onclick = transcribe;
@@ -2700,7 +2735,7 @@ $('folder').onchange = e => {
 };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !player.tracks.length || e.target.tagName === 'SELECT' || e.target.type === 'number') return;
-  if (e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
+  if (e.target.closest('aside, #key-dialog, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog')) return; // 曲の一覧や各画面の操作の邪魔をしない
   if ($('chord-dialog').open) return; // 文字入力の邪魔をしない
   // 矢印キーなどは一覧のスクロールに、文字の入力中はスペースも文字に使う
   if ($('lyrics-dialog').open && (e.code !== 'Space' || e.target.tagName === 'INPUT')) return;
@@ -2720,7 +2755,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => {
   if (e.code === 'Space' && stage.open && e.target.tagName === 'BUTTON') return e.preventDefault(); // ステージでは、スペースは再生・停止だけ
   if (e.code === 'Space' && player.tracks.length && e.target.tagName === 'BUTTON' && !$('chord-dialog').open
-    && !e.target.closest('aside, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog')) e.preventDefault();
+    && !e.target.closest('aside, #key-dialog, #name-dialog, #setlists-dialog, #settings-dialog, #sections-dialog, #export-dialog, #paste-dialog')) e.preventDefault();
 });
 
 addEventListener('pagehide', saveMixer);
