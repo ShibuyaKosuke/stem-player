@@ -150,7 +150,8 @@ class UiTest(unittest.TestCase):
         self.assertTrue(can("add"))
         self.assertFalse(can("play"), "曲を開いていない")
         self.open_song()
-        for name, state in (("loop", "player.loop.on"), ("metronome", "player.metronome"), ("count-in", "player.countIn")):
+        for name, state in (("loop", "player.loop.on"), ("metronome", "player.metronome"), ("count-in", "player.countIn"),
+                            ("loop-count", "player.loopCount")):
             self.js(f"runMenu('{name}')")
             self.assertTrue(self.js(state), name)
             self.assertTrue(self.js(f"menuState().items['{name}'].on"), name)
@@ -693,6 +694,67 @@ class UiTest(unittest.TestCase):
         self.assertEqual(after(press("Shift+ArrowLeft"), 9), ["seek", 0], "途中に戻るときは数えない")
         self.js("player.playing = false")
         self.assertEqual(after(rewind), ["seek", 0], "止めているときは鳴らさない")
+
+    def test_loop_count(self):
+        self.open_song()
+        # 音は出さず、エンジンへ送る操作だけを見る
+        self.js("window.sent = []; player.send = (t, d = {}) => { sent.push([t, d.at ?? null, (d.clicks ?? d.loop?.clicks ?? []).map(c => c.at)]); }")
+        def after(expression):
+            self.js(f"sent.length = 0; player.count = 0; {expression}; 0")
+            return self.js("sent")
+        seamless = [["loop", None, []]]
+        self.assertEqual(after("setLoopBars(2, 3); player.playing = true"), [*seamless, ["seek", 4, []]], "切なら、今までどおり")
+        self.page.focus("#play")
+        self.page.keyboard.press("Shift+C")
+        self.assertEqual(self.page.get_attribute("#loop-count", "aria-pressed"), "true")
+        self.assertEqual(self.page.get_attribute("#count-in", "aria-pressed"), "false", "曲の頭のカウントインとは別")
+        clicks = [2, 2.5, 3, 3.5]
+        counted = ["loop", None, clicks]
+        self.assertEqual(self.js("sent.at(-1)"), counted, "区間の1小節前からの拍で数える")
+        self.assertEqual(after("player.start()"), [["play", 4, clicks]], "区間の頭からの再生")
+        self.assertEqual(after("player.position = 5; player.start()"), [["play", 5, []]], "区間の途中からは数えない")
+        self.assertEqual(after("player.position = 5.5; moveBar(-1)"), [["play", 4, clicks]], "← で区間の頭に戻った")
+        self.assertEqual(after("player.position = 7; moveBar(-1)"), [["seek", 6, []]])
+        self.assertEqual(after("player.back(0)"), [["seek", 0, []]], "曲の頭は、カウントインの設定のまま")
+        self.assertEqual(after("setLoopBars(0, 0); player.position = 1; player.back(0)")[-1], ["play", 0, [-2, -1.5, -1, -0.5]])
+        self.assertEqual(after("player.position = 9; setLoopBars(2, 3)"), [counted, ["play", 4, clicks]], "選んだ区間へ移ったとき")
+        self.assertEqual(after("bars.data = { beats: bars.data.beats, downbeats: bars.data.beats.filter((_, i) => i % 3 === 0) }; rebuildBars()")[-1],
+                         ["loop", None, [2.5, 3, 3.5]], "小節が変わったら、3拍子で数え直す")
+        self.page.click("#loop-count")
+        self.assertEqual(self.js("sent.at(-1)"), seamless[0], "切ると、途切れずにくり返す")
+        self.assertEqual(after("toggleLoop()"), seamless)
+
+    def test_loop_count_sounds(self):
+        """実際に鳴らして、くり返しの前に数え、数えている間は区間の頭で待つ。"""
+        self.open_song()
+        self.js("player.setRate(1.5); setLoopBars(1, 1)")  # 2〜4秒
+        self.page.click("#loop-count")
+        self.page.click("#play")
+        self.page.wait_for_function("player.count === 3 && player.position === 2")
+        self.page.wait_for_function("document.querySelector('#beat').textContent === 'カウント 4'")
+        self.page.wait_for_function("player.count === 0 && player.position > 3.5")
+        self.page.wait_for_function(  # くり返しでも数え、区間の頭の小節を出す
+            "player.count === 2 && player.position === 2 && document.querySelector('#bar').textContent === '2'")
+        self.page.click("#play")
+        self.assertEqual(self.js("[player.playing, player.count]"), [False, 0])
+
+    def test_footer_fits_with_loop_count(self):
+        """「毎回カウント」を足しても、操作欄の段数が増えず、ボタンが欠けない。"""
+        self.open_song()
+        self.js("setLoopBars(1, 2)")
+        footer = """[document.querySelector('#mixer > footer').offsetHeight, Math.round(
+            document.querySelector('.master').getBoundingClientRect().left
+            - document.querySelector('.master').previousElementSibling.getBoundingClientRect().right)]"""  # 高さと、右の余り
+        display = lambda value: self.js(f"void (document.querySelector('#loop-count').style.display = '{value}')")
+        for width in (1280, 1440, 1510, 1512, 1621, 1680):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 820})
+                self.assertGreaterEqual(self.page.locator("#loop-count").bounding_box()["width"], 30)
+                shown = self.js(footer)
+                display("none")
+                hidden = self.js(footer)
+                display("")
+                self.assertEqual(shown[0], hidden[0], f"段が増えた（[高さ, 余り]: {shown}、ボタンがなければ {hidden}）")
 
     # ---- タブ譜 ----
     def test_tab_edit(self):

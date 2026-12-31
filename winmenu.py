@@ -58,6 +58,7 @@ MENUS = [
         ("5秒進む", "forward", "Shift+→"),
         LINE,
         ("区間リピート", "loop", "L"),
+        ("リピートの前に毎回カウント", "loop-count", "Shift+C"),
         ("保存した区間", []),  # 中身は曲ごとに変わる
         ("今の区間を保存…", "section-save"),
         ("区間の管理…", "section-manage"),

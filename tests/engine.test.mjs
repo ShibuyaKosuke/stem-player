@@ -288,3 +288,159 @@ test('カウントインのあと、曲の拍でもクリックが続く', () =>
   assert.equal(times.length, 7, `${times}`);
   times.forEach((t, i) => assert.ok(Math.abs(t - i * 0.5) < 0.005, `${i + 1}番目 ${t}秒`));
 });
+
+/* ---------- リピートの前のカウント ---------- */
+/** 1〜2秒の区間を、0.5秒の拍で4つ数えてからくり返す。 */
+const countedLoop = (start = 1, end = 2, gap = 0.5) => ({ start: start * RATE, end: end * RATE, clicks: clicksBefore(start, gap) });
+const assertTimes = (times, expected, tolerance = 0.003) => {
+  assert.equal(times.length, expected.length, `${times}`);
+  times.forEach((t, i) => assert.ok(Math.abs(t - expected[i]) < tolerance, `${i + 1}番目 ${t}秒（${expected[i]}秒のはず）`));
+};
+
+for (const rate of [1, 0.5, 1.5]) {
+  test(`速度${rate}倍で、くり返すたびに、区間の終わりから拍の間隔で数えて頭に入る`, () => {
+    const engine = silentEngine();
+    engine.setRate(rate);
+    engine.setMetronome(everyHalf()); // 曲の中の拍も鳴らし、数えるクリックと合わせて等間隔に並ぶかを見る
+    engine.setLoop(countedLoop());
+    engine.play(1 * RATE);
+    // 曲2拍 → 数える4拍 を3回
+    const out = play(engine, (18 * 0.5 - 0.1) / rate);
+    assertTimes(attacks(out), Array.from({ length: 18 }, (_, i) => i * 0.5 / rate));
+    // 高い音は、区間の頭（曲の3拍目なので低い）ではなく、数える1つ目だけ
+    const high = Array.from({ length: 18 }, (_, i) => pitchAt(out, i * 0.5 / rate) > 1500 ? i : -1).filter(i => i >= 0);
+    assert.deepEqual(high, [2, 8, 14]);
+  });
+}
+
+test('数えている間は曲が鳴らず、位置は区間の頭で待つ', () => {
+  const engine = makeEngine();
+  engine.clickVolume = 0;
+  engine.setLoop(countedLoop());
+  engine.play(1 * RATE);
+  const out = play(engine, 1.7);
+  assert.equal(engine.counting, 2);
+  assert.equal(engine.ideal, 1 * RATE);
+  assert.ok(out.subarray(Math.round(RATE * 0.95), Math.round(RATE * 0.99)).some(v => Math.abs(v) > 0.3), '区間の終わりまで鳴る');
+  assert.ok(out.subarray(1 * RATE).every(v => v === 0), '区間の終わりを過ぎたら鳴らない');
+  play(engine, 1.4);
+  assert.equal(engine.counting, 0);
+  assert.ok(Math.abs(engine.ideal / RATE - 1.1) < 0.006, `位置 ${engine.ideal / RATE}秒`);
+});
+
+for (const [semitones, rate] of [[0, 1], [3, 1], [-4, 0.7], [0, 1.4]]) {
+  test(`キー${semitones}・速度${rate}倍で、止まるときも入るときも波形が飛ばない`, () => {
+    const engine = makeEngine();
+    engine.clickVolume = 0;
+    engine.setRate(rate);
+    engine.setPitch(semitones);
+    engine.setLoop(countedLoop());
+    engine.play(1 * RATE);
+    const out = play(engine, 9 / rate);
+    const smooth = AMPLITUDE / 32768 * 2 * Math.PI * 440 * 2 ** (semitones / 12) / RATE;
+    assert.ok(maxStep(out) < smooth * 1.6, `最大の変化 ${maxStep(out) / smooth}`);
+    const measured = frequency(out.subarray(Math.round(3.1 / rate * RATE), Math.round(3.9 / rate * RATE)));
+    assert.ok(Math.abs(measured / (440 * 2 ** (semitones / 12)) - 1) < 0.01, `数えたあとの高さ ${measured}Hz`);
+  });
+}
+
+test('区間の頭の打音が、数えたあとも途切れないリピートと同じ強さで鳴る', () => {
+  const hit = new Int16Array(LENGTH);
+  for (let i = 0; i < 400; i++) hit[RATE + i] = 20000 * Math.exp(-i / 60);
+  const peakAfter = (loop, from) => {
+    const engine = makeEngine(hit);
+    engine.clickVolume = 0;
+    engine.setLoop(loop);
+    engine.play(1.5 * RATE);
+    return Math.max(...play(engine, from + 0.1).subarray(Math.round((from - 0.05) * RATE)));
+  };
+  const seamless = peakAfter({ start: RATE, end: 2 * RATE }, 0.5), counted = peakAfter(countedLoop(), 2.5);
+  assert.ok(seamless > 0.55);
+  assert.ok(Math.abs(counted / seamless - 1) < 0.02, `${counted} / ${seamless}`);
+});
+
+test('曲の終わりまでの区間でも、数えてから戻る', () => {
+  const engine = silentEngine();
+  engine.setMetronome(everyHalf());
+  engine.setLoop(countedLoop(7, 8));
+  engine.play(7 * RATE);
+  assertTimes(attacks(play(engine, 5.9)), Array.from({ length: 12 }, (_, i) => i * 0.5));
+  assert.equal(engine.ended, false);
+  assert.equal(engine.playing, true);
+});
+
+test('曲の頭からの区間でも、数えてから入る', () => {
+  const engine = silentEngine();
+  engine.setMetronome(everyHalf());
+  engine.setLoop(countedLoop(0, 1));
+  engine.play(0, clicksBefore(0, 0.5), true);
+  assertTimes(attacks(play(engine, 5.9)), Array.from({ length: 12 }, (_, i) => i * 0.5));
+});
+
+test('数えている途中で速度を変えても、残りの拍と入る位置が合う', () => {
+  const engine = silentEngine();
+  engine.setMetronome(everyHalf());
+  engine.setLoop(countedLoop());
+  engine.play(1 * RATE);
+  const times = [...attacks(play(engine, 2))]; // 曲2拍、数える2拍
+  assert.equal(times.length, 4);
+  engine.setRate(0.5);
+  assertTimes(attacks(play(engine, 3.9)), [0, 1, 2, 3], 0.006);
+});
+
+test('数えている間に止めると、曲もクリックも鳴らない', () => {
+  for (const at of [0.997, 1.7]) { // 音を絞っている間と、数えている間
+    const engine = makeEngine();
+    engine.setLoop(countedLoop());
+    engine.play(1 * RATE);
+    play(engine, at);
+    engine.pause();
+    play(engine, 0.1);
+    assert.ok(play(engine, 4).every(v => v === 0), `${at}秒で止めた`);
+  }
+});
+
+test('区間の終わりの直前で止めても、数え始めない', () => {
+  const engine = makeEngine();
+  engine.setLoop(countedLoop());
+  engine.play(1 * RATE);
+  play(engine, 0.992);
+  engine.pause();
+  play(engine, 0.1);
+  assert.ok(play(engine, 3).every(v => v === 0));
+  assert.equal(engine.counting, 0);
+});
+
+test('数えている間に移動すると、数えるのをやめて移動先から鳴る', () => {
+  for (const at of [0.997, 1.7]) {
+    const engine = makeEngine();
+    engine.clickVolume = 0;
+    engine.setLoop(countedLoop(1, 2));
+    engine.play(1 * RATE);
+    play(engine, at);
+    engine.seek(1.3 * RATE);
+    const out = play(engine, 0.3);
+    assert.equal(engine.counting, 0);
+    assert.ok(Math.abs(engine.ideal / RATE - 1.6) < 0.01, `位置 ${engine.ideal / RATE}秒`);
+    assert.ok(out.subarray(RATE * 0.02).some(v => Math.abs(v) > 0.3));
+  }
+});
+
+test('数えている間にリピートを切ると、数え終わってから入り、そのまま先へ進む', () => {
+  const engine = makeEngine();
+  engine.setLoop(countedLoop());
+  engine.play(1 * RATE);
+  play(engine, 1.7);
+  engine.setLoop(null);
+  play(engine, 2.8); // 残りの1.3秒 + 曲1.5秒
+  assert.equal(engine.counting, 0);
+  assert.ok(Math.abs(engine.ideal / RATE - 2.5) < 0.01, `位置 ${engine.ideal / RATE}秒`);
+});
+
+test('再生中に切ると、次からは途切れずにくり返す', () => {
+  const engine = makeEngine(), plain = makeEngine();
+  engine.setLoop(countedLoop());
+  for (const e of [engine, plain]) { e.play(1 * RATE); if (e === plain) e.setLoop({ start: RATE, end: 2 * RATE }); play(e, 0.5); }
+  engine.setLoop({ start: RATE, end: 2 * RATE, clicks: null });
+  assert.deepEqual(play(engine, 3), play(plain, 3), '数えないリピートと同じ音');
+});

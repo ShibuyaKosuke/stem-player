@@ -1,4 +1,4 @@
-/* 検出した小節頭の乱れを直す計算。画面には触らない。tests/bars.test.mjs でテストする。 */
+/* 検出した小節頭の乱れを直す計算と、リピートの前に数える拍の計算。画面には触らない。tests/bars.test.mjs でテストする。 */
 const ODD_BAR = 2;  // 曲の基本と違う拍数の小節を置く損
 const MISMATCH = 1; // 検出した小節頭を小節の途中に置く損と、検出していない所を小節頭にする損
 
@@ -31,4 +31,26 @@ function regularDowns(downs) {
   return result;
 }
 
-if (typeof module !== 'undefined') module.exports = { regularDowns };
+/** リピートの区間の頭（start 秒）に入る前に鳴らすクリック { at: 秒, number }。list は小節の一覧（{ beats: [秒] }）。
+    数えるのは1小節ぶん（3拍子なら3つ）。短すぎる2拍子などは、3つ以上になるまで小節を足す。
+    区間の頭が拍に合っていないときも、入る位置は変えず、クリックのほうを曲の拍に合わせる。拍がわからないときは null。 */
+function loopClicks(list, start) {
+  const CLOSE = 0.06; // 検出された拍と区間の頭が、これより近ければ同じとみなす
+  const beats = list.flatMap(b => b.beats);
+  if (beats.length < 2) return null;
+  // 拍子は、いちばん多い小節の長さ。曲の終わりの途切れた小節や、検出の乱れに左右されない
+  const sizes = new Map();
+  for (const b of list) sizes.set(b.beats.length, (sizes.get(b.beats.length) ?? 0) + 1);
+  let count = [...sizes].reduce((a, b) => b[1] > a[1] ? b : a)[0];
+  if (count > 8) count = 4; // 小節がうまく検出できていない
+  while (count < 3) count *= 2;
+  // 検出時刻は20ms刻みなので、これから弾く所の8拍を平均してテンポを出す（planCountIn と同じ）
+  const k = Math.max(0, beats.findLastIndex(b => b <= start + CLOSE));
+  const a = Math.max(0, Math.min(k, beats.length - 9)), z = Math.min(beats.length - 1, a + 8);
+  const gap = (beats[z] - beats[a]) / (z - a);
+  // 数え終わりの次の拍。区間の頭と同じか、頭のすぐあとの拍になる
+  const next = beats[k] + Math.ceil((start - CLOSE - beats[k]) / gap) * gap;
+  return Array.from({ length: count }, (_, i) => ({ at: next - (count - i) * gap, number: i + 1 }));
+}
+
+if (typeof module !== 'undefined') module.exports = { regularDowns, loopClicks };
