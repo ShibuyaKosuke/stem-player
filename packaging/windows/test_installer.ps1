@@ -1,5 +1,5 @@
 ﻿# できたインストーラを実際に入れて、ライブラリの読み込み、起動、削除までを確かめる（GitHub Actions 用）。
-# モデルの通し実行は、main に入ったときに check_models.ps1 で行う。
+# モデルの通し実行は、「モデルの通し実行」が check_models.ps1 で行う。
 # 今のユーザーに入っている Stem Player を入れ直して消すので、普段使っているパソコンでは実行しない。
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..\..")

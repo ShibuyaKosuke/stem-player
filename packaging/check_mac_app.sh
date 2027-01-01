@@ -1,7 +1,7 @@
 #!/bin/bash
 # 作った Mac 用のアプリ（.app）を確かめる。
 #   packaging/check_mac_app.sh "dist/Stem Player.app"          読み込みと起動。「配布用のアプリ」と「リリース」で使う
-#   packaging/check_mac_app.sh "dist/Stem Player.app" models   モデルの通し実行。main に入ったときの「モデルの通し実行」で使う
+#   packaging/check_mac_app.sh "dist/Stem Player.app" models   モデルの通し実行。GitHub Actions の「モデルの通し実行」で使う
 # Homebrew・uv・ffmpeg のない環境（env -i）で、アプリの中の Python とコードだけを使う。
 set -euo pipefail
 APP=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
