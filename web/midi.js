@@ -71,8 +71,9 @@ function midiGrid(bars, start, end, rate, toEnd) {
     return Array.from({ length: count }, (_, i) => ({ t: a + (b - a) * i / count, head: i === 0 || (i - rest) % usual === 0 }));
   };
   // 範囲に入る拍と、そのあとの最初の拍（最後の拍の長さを決める）。範囲の終わりの直前の拍は、次の範囲の拍とみなす。
-  // 曲の終わりには次の範囲がないので、最後の小節の拍に数える（小節の頭なら、そこで曲が終わったとみなし、1拍だけの小節を足さない）
-  let to = beats.findIndex((b, i) => i > from && b.t >= (toEnd && !b.head ? end : end - MIDI_EARLY));
+  // 曲の終わりには次の範囲がないので、最後の小節の拍に数える（そこから小節が始まるなら、曲が終わったとみなし、1拍だけの小節を足さない）
+  const opens = i => beats[i].head || beats[i].t - beats[i - 1].t > gap * HOLE;
+  let to = beats.findIndex((b, i) => i > from && b.t >= (toEnd && !opens(i) ? end : end - MIDI_EARLY));
   if (to < 0) { to = beats.length; beats.push({ t: beats.at(-1).t + gap }); }
   const points = [{ ...beats[from], head: true }];
   if (points[0].t - start < gap / 2) points[0].t = start; // 範囲の頭とほとんど同じなら、最初の拍を範囲の頭から始める
@@ -106,9 +107,12 @@ const keySharps = (key, shift) => [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][(((k
     parts は [{ name, program, notes: [{ start, end, pitch, velocity }], held, drums }]。
     held は、範囲の前から続く音も頭から鳴らすか（コード）。drums なら、pitch は楽器の番号（キーで変えない）で、end はなくてよい。
     start・end は書き出す範囲（元の曲の秒）、duration は曲の長さ（秒）、rate は速度、shift は上げ下げする半音数、key は元の曲のキー（わからなければ null）。
-    範囲に音が1つもなければ null。 */
+    範囲に長さがないか、音が1つもなければ null。 */
 function midiFile({ parts, bars, key = null, start, end, duration = Infinity, rate = 1, shift = 0 }) {
-  const toEnd = end > duration - 0.001, until = toEnd ? end : end - MIDI_EARLY; // これより前に始まる音を入れる
+  const toEnd = end > duration - 0.001; // 保存した区間の終わりは、ミリ秒に丸めてある
+  if (toEnd) end = duration;
+  if (end <= start) return null;
+  const until = toEnd ? end : end - MIDI_EARLY; // これより前に始まる音を入れる
   const grid = midiGrid(bars, start, end, rate, toEnd), length = (end - start) / rate;
   const tickAt = time => {
     const { tick, time: from, beat } = grid.findLast(g => g.time <= time) ?? grid[0];
