@@ -108,7 +108,7 @@ const keySharps = (key, shift) => [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][(((k
     start・end は書き出す範囲（元の曲の秒）、duration は曲の長さ（秒）、rate は速度、shift は上げ下げする半音数、key は元の曲のキー（わからなければ null）。
     範囲に音が1つもなければ null。 */
 function midiFile({ parts, bars, key = null, start, end, duration = Infinity, rate = 1, shift = 0 }) {
-  const toEnd = end > duration - MIDI_EARLY, until = toEnd ? end : end - MIDI_EARLY; // これより前に始まる音を入れる
+  const toEnd = end > duration - 0.001, until = toEnd ? end : end - MIDI_EARLY; // これより前に始まる音を入れる
   const grid = midiGrid(bars, start, end, rate, toEnd), length = (end - start) / rate;
   const tickAt = time => {
     const { tick, time: from, beat } = grid.findLast(g => g.time <= time) ?? grid[0];

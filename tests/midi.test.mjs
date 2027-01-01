@@ -184,13 +184,16 @@ test('曲の終わりの直前の拍も、最後の小節に数える', () => {
 
 test('曲の終わりの直前に始まる音も入れる', () => {
   const hits = [{ start: 1, pitch: 36 }, { start: 7.97, pitch: 38 }, { start: 8.01, pitch: 42 }], notes = [{ start: 7.95, end: 8.4, pitch: 50 }];
-  const play = (start, end, duration) => read(midiFile({ parts: [part(hits, { name: 'Drums', drums: true }), part(notes), part(notes, { name: 'Chords', held: true })],
-    bars: barsOf(steady(32)), start, end, duration })).parts.map(p => p.notes);
+  const play = (start, end, duration) => {
+    const file = midiFile({ parts: [part(hits, { name: 'Drums', drums: true }), part(notes), part(notes, { name: 'Chords', held: true })],
+      bars: barsOf(steady(32)), start, end, duration });
+    return file ? read(file).parts.map(p => p.notes) : [];
+  };
   const whole = play(0, 8, 8);
   sameNotes(whole[0], [{ start: 1, end: 1.1, pitch: 36 }, { start: 7.97, end: 8, pitch: 38 }]);
   for (const track of whole.slice(1)) sameNotes(track, [{ start: 7.95, end: 8, pitch: 50 }]);
   sameNotes(play(4, 8, 8)[0], [{ start: 3.97, end: 4, pitch: 38 }]); // 曲の終わりまでの区間
-  sameNotes(play(4, 7.98, 8)[0], [{ start: 3.97, end: 3.98, pitch: 38 }]); // 終わりが曲の終わりとほとんど同じ区間
+  assert.deepEqual(play(4, 8, 8.04), [], '曲の終わりの直前の小節線で終わる区間では、次の区間の音とみなす');
   assert.equal(play(0, 8, 16).length, 1, '曲の途中で終わる区間では、次の区間の音とみなす');
 });
 
