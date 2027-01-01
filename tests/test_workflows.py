@@ -112,9 +112,11 @@ class WorkflowsTest(unittest.TestCase):
         for file in (ROOT / ".github" / "workflows").glob("*.yml"):
             runs = re.search(r"smoke_models|check_models|check_mac_app\.sh .* models", file.read_text(encoding="utf-8"))
             self.assertEqual(bool(runs), file.name == "models.yml", file.name)
-        triggers = (ROOT / ".github/workflows/models.yml").read_text(encoding="utf-8").split("\non:\n")[1].split("\npermissions:")[0]
+        file_text = (ROOT / ".github/workflows/models.yml").read_text(encoding="utf-8")
+        triggers = file_text.split("\non:\n")[1].split("\npermissions:")[0]
         self.assertIn("branches: [main]", triggers)
         self.assertNotIn("pull_request", triggers)
+        self.assertIn("if: github.ref == 'refs/heads/main'", file_text)
         publish = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8").split("\n  publish:\n")[1]
         self.assertRegex(publish, r"needs: \[.*\bmodels\b.*\]")
 

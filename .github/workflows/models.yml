@@ -13,16 +13,12 @@ permissions:
   contents: read
   actions: read  # 前に合格した記録を探す
 
-# 1つずつ動かす。すぐあとに「版を上げるだけ」が入っても、前の結果を待ってから、同じ中身なら飛ばす
-concurrency:
-  group: models
-  cancel-in-progress: false
-
 jobs:
   changes:
     name: 合格済みの中身か
+    if: github.ref == 'refs/heads/main'  # 手で動かすときも、main だけ
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 90
     outputs:
       key: ${{ steps.check.outputs.key }}
       passed: ${{ steps.check.outputs.passed }}
@@ -30,12 +26,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+      # 先に始まった実行があれば、終わるのを待ってから調べる（すぐあとに「版を上げるだけ」が入ったとき、2回動かさないため）
+      # concurrency で1つずつにすると、待っている実行が、次の実行が来たときに取り消されてしまう
       - id: check
+        env:
+          BEFORE: ${{ github.run_number }}
         run: |
           KEY=$(.github/scripts/models_key.sh)
-          FOUND=$(.github/scripts/find_artifact.sh "models-passed-$KEY")
           PASSED=false
-          if [ -n "$FOUND" ]; then
+          if .github/scripts/models_passed.sh; then
             PASSED=true
             echo "同じ中身で合格しているので、動かしません" >> "$GITHUB_STEP_SUMMARY"
           fi

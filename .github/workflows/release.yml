@@ -50,7 +50,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: main での結果を見る（動いている途中なら、終わるまで待つ）
-        run: .github/scripts/models_passed.sh
+        run: |
+          .github/scripts/models_passed.sh || {
+            echo "::error::この版の中身で「モデルの通し実行」に合格した記録がないので、公開しません。main での結果を見て、直してから（または、やり直してから）、この実行の失敗したジョブをやり直してください"
+            exit 1
+          }
 
   mac:
     name: Mac 用の .dmg を作る
