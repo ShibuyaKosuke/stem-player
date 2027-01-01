@@ -9,7 +9,7 @@ echo "中身: $KEY"
 while true; do
   # 合格の記録は、実行が終わる前に残る。先に「動いているか」を見ておけば、その間に終わっても見落とさない
   # 調べられなかったときは、動いているものとして、もう一度見る（ジョブの時間の上限で止まる）
-  running=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/models.yml/runs?per_page=20" \
+  running=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/models.yml/runs?per_page=100" \
     --jq '[.workflow_runs[] | select(.status != "completed" and .run_number < '"${BEFORE:-999999999}"')] | length') || running=不明
   found=$(.github/scripts/find_artifact.sh "models-passed-$KEY")
   if [ -n "$found" ]; then
