@@ -1,8 +1,8 @@
 name: 実機で動作確認
 
-# 実際のMac（Apple シリコン）とWindowsに uv.lock のとおり依存を入れ、学習済みのモデルで
-# 分割・拍・コード・タブ譜・歌詞の処理を通しで動かす。依存や処理のコードが変わった PR で動かす。
-# main に入ったあとは動かさない（PR で、main に入れた状態を確かめている）。版を上げるだけの PR も、「リリース」に任せる。
+# 実際のMac（Apple シリコン）とWindowsに uv.lock のとおり依存を入れ、アプリの用意（make_app）とテストを動かす。
+# 依存や処理のコードが変わった PR で動かす。main に入ったあとと、版を上げるだけの PR では動かさない（確かめたものと中身が同じ）。
+# 学習済みのモデルでの通し実行は、main に入ったときに「モデルの通し実行」（models.yml）で行う。
 on:
   pull_request:
     paths:
@@ -36,8 +36,8 @@ jobs:
       - id: check
         run: .github/scripts/needs_build.sh "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}"
 
-  models:
-    name: モデルを動かす（${{ matrix.name }}）
+  test:
+    name: 用意とテスト（${{ matrix.name }}）
     needs: changes
     if: needs.changes.outputs.build == 'true'
     strategy:
@@ -78,4 +78,3 @@ jobs:
           path: ${{ runner.temp }}/print
           if-no-files-found: ignore
           retention-days: 7
-      - run: uv run --frozen python tests/smoke_models.py

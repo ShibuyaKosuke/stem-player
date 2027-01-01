@@ -2,7 +2,7 @@ name: 配布用のアプリ
 
 # Windows 用のインストーラも作り、入れて動かして消すところまで確かめる（packaging/windows）。
 # Python と依存をすべて中に入れた Stem Player.app を作り（packaging/build_app.sh）、
-# Homebrew や uv がない状態で、起動と、学習済みのモデルでの処理の通し実行を確かめる。
+# Homebrew や uv がない状態で、読み込みと起動を確かめる。モデルの通し実行は、main に入ったときに「モデルの通し実行」で行う。
 # できたアプリは、このワークフローの実行結果の「Artifacts」からダウンロードできる。#22
 on:
   # 「リリース」も同じものを作って確かめるので、毎回は動かさない。作り方そのものを変えたときだけ PR で確かめる
@@ -49,7 +49,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - name: アプリを作る
         run: packaging/build_app.sh dist
-      - name: 確かめる（Homebrew・uv・ffmpeg なしで読み込み・利用情報・オフライン・起動・モデルの通し実行）
+      - name: 確かめる（Homebrew・uv・ffmpeg なしで読み込み・利用情報・起動）
         run: packaging/check_mac_app.sh "$APP"
       - name: 大きさ
         run: |

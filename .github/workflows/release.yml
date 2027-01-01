@@ -2,6 +2,7 @@ name: リリース
 
 # 「release/0.2.0」のようなブランチを切ると、Mac 用の .dmg と Windows 用のインストーラを作って確かめ、
 # 両方できたら GitHub の Releases に置く（タグ v0.2.0 も付く）。
+# モデルの通し実行はここでは行わず、main に入ったときの結果を見る。合格した中身でなければ公開しない。
 # main に入れただけでは、公開しているものは変わらない。公開済みの版は置き換えない（失敗したときは、ブランチに直しを入れればやり直す）。
 # 紹介ページ（site/index.html）の「ダウンロード」は、最新のリリースの Stem-Player-mac-arm64.dmg を指している。
 on:
@@ -35,6 +36,21 @@ jobs:
             echo "::error::$VERSION は公開済みです。pyproject.toml の版を上げて、新しい release ブランチを切ってください"; exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  models:
+    name: モデルの通し実行に合格しているか
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read  # main での結果を見る
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: main での結果を見る（動いている途中なら、終わるまで待つ）
+        run: .github/scripts/models_passed.sh
 
   mac:
     name: Mac 用の .dmg を作る
@@ -80,7 +96,7 @@ jobs:
         run: |
           packaging/make_dmg.sh dist
           packaging/notarize.sh dist/Stem-Player-mac-arm64.dmg
-      - name: .dmg から取り出したアプリを確かめる（署名・公証、Homebrew・uv・ffmpeg なしで読み込み・利用情報・オフライン・起動・モデルの通し実行）
+      - name: .dmg から取り出したアプリを確かめる（署名・公証、Homebrew・uv・ffmpeg なしで読み込み・利用情報・起動）
         run: |
           MOUNT="$RUNNER_TEMP/dmg"; mkdir -p "$MOUNT"
           hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" dist/Stem-Player-mac-arm64.dmg
@@ -130,7 +146,7 @@ jobs:
 
   publish:
     name: リリースに置く
-    needs: [version, mac, windows]  # どちらかが失敗したら、公開しない
+    needs: [version, models, mac, windows]  # どれかが失敗したら、公開しない
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

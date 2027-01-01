@@ -13,8 +13,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # PR の確認は、main に入れた状態で動く。そのあと main に別の変更が入らなければ、マージした結果と中身がまったく同じなので、
+  # main では動かさない（カバー率の結果だけを引き継ぐ）。中身が違えば、main でもすべて動かす
+  tested:
+    name: PR で確かめた中身か
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.check.outputs.tree }}
+      passed: ${{ steps.check.outputs.passed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: |
+          TREE=$(git rev-parse "HEAD^{tree}")
+          PASSED=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # 調べられないときは、動かす
+            URL=$(.github/scripts/find_artifact.sh "tested-$TREE" || true)
+            if [ -n "$URL" ] && gh api "$URL" > tested.zip && unzip -o -q tested.zip && [ -s coverage.json ]; then
+              PASSED=true
+              echo "PR で合格したときと中身が同じなので、動かしません" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          printf 'tree=%s\npassed=%s\n' "$TREE" "$PASSED" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.passed == 'true'
+        with:
+          name: coverage-main
+          path: coverage.json
+          retention-days: 90
+
   web:
     name: 画面と再生エンジン
+    needs: tested
+    if: needs.tested.outputs.passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -37,6 +75,8 @@ jobs:
 
   python:
     name: コード・タブ譜の推定とジョブ
+    needs: tested
+    if: needs.tested.outputs.passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -57,6 +97,8 @@ jobs:
 
   ui:
     name: 画面の操作
+    needs: tested
+    if: needs.tested.outputs.passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -79,8 +121,8 @@ jobs:
 
   coverage:
     name: カバー率
-    needs: [web, python, ui]
-    if: ${{ !cancelled() }}
+    needs: [tested, web, python, ui]
+    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -115,6 +157,14 @@ jobs:
           name: coverage-main
           path: coverage.json
           retention-days: 90
+      # すべて合格したら、確かめた中身の名前で残す（main に入ったときに、同じ中身なら動かさないため）
+      - uses: actions/upload-artifact@v4
+        if: needs.web.result == 'success' && needs.python.result == 'success' && needs.ui.result == 'success'
+        with:
+          name: tested-${{ needs.tested.outputs.tree }}
+          path: coverage.json
+          overwrite: true  # ジョブをやり直したとき
+          retention-days: 30
       - name: プルリクエストにコメントする（前のコメントがあれば書き換える）
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         run: |

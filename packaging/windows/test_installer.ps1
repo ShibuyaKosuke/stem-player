@@ -1,4 +1,5 @@
-﻿# できたインストーラを実際に入れて、モデルの通し実行、起動、削除までを確かめる（GitHub Actions 用）。
+﻿# できたインストーラを実際に入れて、ライブラリの読み込み、起動、削除までを確かめる（GitHub Actions 用）。
+# モデルの通し実行は、main に入ったときに check_models.ps1 で行う。
 # 今のユーザーに入っている Stem Player を入れ直して消すので、普段使っているパソコンでは実行しない。
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..\..")
@@ -29,15 +30,6 @@ $env:PYTHONUTF8 = "1"
 Write-Host "== Visual C++ のライブラリを、パソコンに入っているものではなく、アプリの中から読んでいるか"
 & $python -s -B packaging\windows\check_dlls.py "$app"
 if ($LASTEXITCODE -ne 0) { throw "ライブラリの確認に失敗しました" }
-
-$env:STEM_PLAYER_APP_DIR = "$app\app"
-Write-Host "== 歌詞のモデルが保存済みなら、Hugging Face に接続しないか"
-& $python -s -B tests\test_model_download.py -v
-if ($LASTEXITCODE -ne 0) { throw "歌詞のモデルの保存の確認に失敗しました" }
-
-Write-Host "== モデルを通しで動かす"
-& $python -s -B tests\smoke_models.py
-if ($LASTEXITCODE -ne 0) { throw "モデルの通し実行に失敗しました" }
 
 Write-Host "== スタートメニューから起動する（利用者の Python の設定に影響されないかも見る）"
 $env:STEM_PLAYER_LIBRARY = "$work\library"

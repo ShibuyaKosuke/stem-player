@@ -1,0 +1,87 @@
+name: モデルの通し実行
+
+# 配布するものと同じ形のアプリを作り、その中の Python とコードで、学習済みのモデルを使う処理
+# （分割・拍・コード・タブ譜・ドラム・歌詞）を通しで動かす。動かすのは、main に入ったときだけ。
+# 同じ中身（.github/scripts/models_key.sh）で合格していれば、動かさない（画面や説明だけの変更、版を上げるだけの変更など）。
+# PR と「リリース」では動かさない。「リリース」は、ここで合格した中身でなければ公開しない。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read  # 前に合格した記録を探す
+
+# 1つずつ動かす。すぐあとに「版を上げるだけ」が入っても、前の結果を待ってから、同じ中身なら飛ばす
+concurrency:
+  group: models
+  cancel-in-progress: false
+
+jobs:
+  changes:
+    name: 合格済みの中身か
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      key: ${{ steps.check.outputs.key }}
+      passed: ${{ steps.check.outputs.passed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: |
+          KEY=$(.github/scripts/models_key.sh)
+          FOUND=$(.github/scripts/find_artifact.sh "models-passed-$KEY")
+          PASSED=false
+          if [ -n "$FOUND" ]; then
+            PASSED=true
+            echo "同じ中身で合格しているので、動かしません" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          printf 'key=%s\npassed=%s\n' "$KEY" "$PASSED" | tee -a "$GITHUB_OUTPUT"
+
+  mac:
+    name: モデルを通しで動かす（Mac）
+    needs: changes
+    if: needs.changes.outputs.passed == 'false'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: アプリを作る
+        run: packaging/build_app.sh dist
+      - name: モデルを通しで動かす（Homebrew・uv・ffmpeg なし）
+        run: packaging/check_mac_app.sh "dist/Stem Player.app" models
+
+  windows:
+    name: モデルを通しで動かす（Windows）
+    needs: changes
+    if: needs.changes.outputs.passed == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: アプリを作る（インストーラにはまとめない）
+        run: packaging/windows/build_installer.ps1 -AppOnly
+      - name: モデルを通しで動かす（uv・ffmpeg なし）
+        run: packaging/windows/check_models.ps1
+
+  passed:
+    name: 合格を記録する
+    needs: [changes, mac, windows]  # どちらかが失敗したら、記録しない
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "$GITHUB_SHA" > commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: models-passed-${{ needs.changes.outputs.key }}
+          path: commit.txt
+          overwrite: true
+          retention-days: 90
