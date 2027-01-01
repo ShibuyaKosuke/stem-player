@@ -1018,7 +1018,8 @@ class UiTest(unittest.TestCase):
 
     def test_export_midi(self):
         """ドラムとベースは、採譜していなければ採譜してから MIDI に入れる。ミュートは関係しない。"""
-        results = {"drums.py": {"notes": [{"start": 1, "pitch": 36, "velocity": 101}, {"start": 1.5, "pitch": 38, "velocity": 64}]},
+        results = {"drums.py": {"notes": [{"start": 1, "pitch": 36, "velocity": 101}, {"start": 1.5, "pitch": 38, "velocity": 64},
+                                            {"start": fixture.SECONDS - 0.03, "pitch": 49, "velocity": 90}]},
                    "tab.py": {"instrument": "bass", "tuning": [28, 33, 38, 43], "tuning_name": "standard", "capo": 0, "detected": [],
                               "notes": [{"start": 2, "end": 3, "pitch": 31, "string": 4, "fret": 3}]}}
         ran, fail = [], set()
@@ -1051,7 +1052,7 @@ class UiTest(unittest.TestCase):
             fail.clear()
             tracks = self.midi_tracks("一曲目（キー+2）.mid")
         self.assertEqual(list(tracks), ["Drums", "Bass", "Guitar", "Chords"])
-        self.assertEqual(tracks["Drums"], [(36, 101), (38, 64)], "ドラムは、キーを変えても楽器は変わらない")
+        self.assertEqual(tracks["Drums"], [(36, 101), (38, 64), (49, 90)], "ドラムは、キーを変えても楽器は変わらない。曲の終わりの直前の音も入る")
         self.assertEqual(tracks["Bass"], [(33, 80)], "ほかは、キーのぶんだけ上がる")
         self.assertEqual([pitch for pitch, _ in tracks["Guitar"]], [n["pitch"] + 2 for n in fixture.guitar_notes()])
         self.assertEqual(ran, ["drums.py", "drums.py", "tab.py"], "採譜は、まだのものだけ")

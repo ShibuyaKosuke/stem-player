@@ -2332,8 +2332,8 @@ async function transcribePart(job, id, { label, field, path }, progress) {
 }
 
 /** 選んだパートとコードから、MIDI ファイルの中身を作る。やめたときは null。 */
-async function makeMidi(job, song, chosen, { start, end, rate, key }, progress) {
-  const options = { bars: bars.list, key: chords.data?.key, start, end, rate, shift: key };
+async function makeMidi(job, song, chosen, { start, end, duration, rate, key }, progress) {
+  const options = { bars: bars.list, key: chords.data?.key, start, end, duration, rate, shift: key };
   const harmony = chosen.includes('chords') ? chordNotes(chords.lines, bars.data.beats) : [];
   const parts = [];
   for (const part of chosen) {
@@ -2354,7 +2354,7 @@ async function startExport(e) {
   const range = document.querySelector('[name=export-range]:checked').value === 'loop' ? { ...player.loop } : null;
   const format = exportFormat(), midi = format === 'mid' ? chosenMidi() : null;
   const tempo = $('export-tempo').checked, rate = tempo ? player.rate : 1, key = tempo ? player.key : 0;
-  const how = { start: range?.start ?? 0, end: range?.end ?? player.duration, rate, key, click: $('export-click').checked };
+  const how = { start: range?.start ?? 0, end: range?.end ?? player.duration, duration: player.duration, rate, key, click: $('export-click').checked };
   const name = exportName(song, midi ? midiName(midi) : mixName(audible), rate, key, range);
   const job = exporting = { worker: null, cancelled: false };
   $('export-start').disabled = true;
