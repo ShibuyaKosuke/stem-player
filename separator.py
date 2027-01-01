@@ -179,13 +179,14 @@ def is_protected(path):
     return bool(tags & DRM_TAGS) or "drm protected" in result.stderr.lower()
 
 
-# 書き出しの形式: (拡張子, コーデック, コンテナ, ビットレート)。WAVはそのまま
+# 書き出しの形式: (拡張子, コーデック, コンテナ, ビットレート)。WAVとMIDIは画面で作ったものをそのまま
 EXPORT_FORMATS = {"wav": ("wav", None, None, None), "mp3": ("mp3", "libmp3lame", "mp3", 320000),
-                  "m4a": ("m4a", "aac", "ipod", 256000)}
+                  "m4a": ("m4a", "aac", "ipod", 256000), "mid": ("mid", None, None, None)}
 
 
 def encode(wav, target, fmt, title=None):
-    """書き出した WAV（44.1kHz・ステレオ）を、指定の形式にして target に書く。PyAV（FFmpeg）を使う。"""
+    """画面で作った WAV（44.1kHz・ステレオ）を、指定の形式にして target に書く。PyAV（FFmpeg）を使う。
+    変換の要らない形式（WAV と MIDI）は、そのまま写す。"""
     _, codec, container, bit_rate = EXPORT_FORMATS[fmt]
     if codec is None:
         shutil.copyfile(wav, target)

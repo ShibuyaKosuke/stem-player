@@ -480,6 +480,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.post("/api/export?format=wav&name=x", b"")[0], 400, "空")
         self.assertEqual(self.post("/api/export?format=wav&name=x", small, headers={"X-Stem-Player": ""})[0], 403)
 
+    def test_export_midi(self):
+        """MIDI は画面で作ったものを、変えずに保存する。"""
+        midi = b"MThd\0\0\0\x06\0\1\0\1\1\xe0MTrk" + bytes(40)
+        status, body, response = self.post("/api/export?format=mid&name=%E6%9B%B2", midi)
+        self.assertEqual((status, body), (200, midi))
+        self.assertIn("filename*=UTF-8''%E6%9B%B2.mid", response.getheader("Content-Disposition"))
+
     @unittest.skipUnless(av, "PyAV がないため")
     def test_export_mp3(self):
         status, body, _ = self.post("/api/export?format=mp3&name=x&title=%E6%9B%B2", self.wav())

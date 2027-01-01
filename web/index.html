@@ -68,7 +68,7 @@
         </div>
         <div role="group" aria-label="ステージと書き出し">
           <button id="stage-open" title="ライブ・リハーサル用の全画面表示。大きな文字のコードと歌詞、フットスイッチで曲を送れます">ステージ</button>
-          <button id="export" title="聞いているとおりのミックス（ミュート・音量・パン・速度・キー）を、WAV・MP3・M4A で書き出します">書き出す</button>
+          <button id="export" title="聞いているとおりのミックス（ミュート・音量・パン・速度・キー）を、WAV・MP3・M4A で書き出します。タブ譜とコードは MIDI にもできます">書き出す</button>
           <button id="print" disabled title="コードと歌詞を1つの譜面にまとめて、印刷するか PDF に保存します">印刷・PDF</button>
         </div>
       </div>
@@ -325,9 +325,16 @@
       <label><input type="radio" name="export-format" value="wav" checked> WAV（劣化なし、44.1kHz・16bit）</label>
       <label><input type="radio" name="export-format" value="mp3"> MP3（320kbps。スマホや音楽アプリ向け）</label>
       <label><input type="radio" name="export-format" value="m4a"> M4A（AAC 256kbps）</label>
+      <label><input type="radio" name="export-format" value="mid"> MIDI（音ではなく音符。音楽ソフトで開いて直せます）</label>
+    </fieldset>
+    <fieldset id="export-midi" hidden>
+      <legend>MIDI に入れるもの</legend>
+      <label><input type="checkbox" id="export-midi-guitar"> ギターのタブ譜<span id="export-midi-guitar-note"></span></label>
+      <label><input type="checkbox" id="export-midi-bass"> ベースのタブ譜<span id="export-midi-bass-note"></span></label>
+      <label><input type="checkbox" id="export-midi-chords"> コード<span id="export-midi-chords-note"></span></label>
     </fieldset>
     <label><input type="checkbox" id="export-tempo"> <span id="export-tempo-text"></span></label>
-    <label><input type="checkbox" id="export-click"> クリック（メトロノーム）を入れる</label>
+    <label id="export-click-row"><input type="checkbox" id="export-click"> クリック（メトロノーム）を入れる</label>
     <p id="export-progress" role="status"></p>
     <p id="export-error" role="alert"></p>
     <div class="actions">
@@ -412,6 +419,7 @@
 <script src="chords.js"></script>
 <script src="sheet.js"></script>
 <script src="tabedit.js"></script>
+<script src="midi.js"></script>
 <script src="lyricfit.js"></script>
 <script src="app.js"></script>
 </body>

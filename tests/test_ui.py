@@ -996,6 +996,40 @@ class UiTest(unittest.TestCase):
         with pyav.open(str(path)) as container:
             self.assertAlmostEqual(container.duration / 1e6, fixture.SECONDS * 2, delta=0.2, msg="半分の速さで2倍の長さ")
 
+    def test_export_midi(self):
+        """タブ譜とコードを MIDI にする。ミュートは関係せず、まだ採譜していないものは選べない。"""
+        self.open_song()
+        for mute in self.page.locator(".lane .mute").all():
+            mute.click()
+        self.js("changeKey(2)")
+        self.page.click("#export")
+        self.assertTrue(self.page.is_disabled("#export-start"), "鳴っているパートがないので、音は書き出せない")
+        self.assertTrue(self.page.is_hidden("#export-midi"))
+        self.page.check("[name=export-format][value=mid]")
+        self.assertTrue(self.page.is_hidden("#export-click-row"))
+        self.assertTrue(self.page.is_checked("#export-midi-guitar") and self.page.is_checked("#export-midi-chords"))
+        self.assertTrue(self.page.is_disabled("#export-midi-bass"))
+        self.assertEqual(self.text("#export-midi-bass-note"), "（まだ採譜していません）")
+        with self.page.expect_download() as download:
+            self.page.click("#export-start")
+        self.assertEqual(download.value.suggested_filename, "一曲目（キー+2）.mid")
+        path = self.tmp / "out.mid"
+        download.value.save_as(path)
+        midi = path.read_bytes()
+        self.assertEqual(midi[:14], b"MThd\0\0\0\x06\0\1\0\3\1\xe0", "テンポ・ギター・コードの3トラック")
+        self.assertIn(b"\xff\x51\x03\x07\xa1\x20", midi, "120BPM")
+        self.assertEqual([midi[i + 1] for i in range(len(midi)) if midi[i] == 0x90 and midi[i + 2] == 80],
+                         [n["pitch"] + 2 for n in fixture.guitar_notes()], "ギターの音が、キーのぶんだけ上がる")
+
+        self.page.uncheck("#export-midi-chords")
+        with self.page.expect_download() as download:
+            self.page.click("#export-start")
+        self.assertEqual(download.value.suggested_filename, "一曲目（ギター・キー+2）.mid")
+        self.page.uncheck("#export-midi-guitar")
+        self.assertTrue(self.page.is_disabled("#export-start"), "入れるものがない")
+        self.page.check("[name=export-format][value=wav]")
+        self.assertTrue(self.page.is_hidden("#export-midi"))
+
     def test_stage(self):
         self.page.select_option("#setlist", "live")
         self.open_song("song00000003")
