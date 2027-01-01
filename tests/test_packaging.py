@@ -55,12 +55,12 @@ server.serve_forever()
 
 @unittest.skipIf(sys.platform == "win32", "Mac 用のスクリプト（bash）")
 class CheckMacAppTest(unittest.TestCase):
-    def check(self, title="<title>Stem Player</title>", page_status=200, api_status=200):
-        """作り物のアプリを check_mac_app.sh で確かめ、終了コードと出力を返す。中の Python は何もしない"""
+    def check(self, *args, title="<title>Stem Player</title>", page_status=200, api_status=200):
+        """作り物のアプリを check_mac_app.sh で確かめ、終了コードと出力を返す。中の Python は、渡されたものを書くだけ"""
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp) / "Stem Player.app"
             programs = {
-                "Contents/Resources/python/bin/python3": "#!/bin/sh\n",
+                "Contents/Resources/python/bin/python3": "#!/bin/sh\necho \"python: $*\"\n",
                 "Contents/MacOS/Stem Player": SERVER.format(
                     python=sys.executable, title=title, page_status=page_status, api_status=api_status),
             }
@@ -68,7 +68,7 @@ class CheckMacAppTest(unittest.TestCase):
                 (app / name).parent.mkdir(parents=True)
                 (app / name).write_text(code, encoding="utf-8")
                 (app / name).chmod(0o755)
-            result = subprocess.run(["bash", str(ROOT / "packaging/check_mac_app.sh"), str(app)], cwd=ROOT, timeout=90,
+            result = subprocess.run(["bash", str(ROOT / "packaging/check_mac_app.sh"), str(app), *args], cwd=ROOT, timeout=90,
                                     env={"PATH": "/usr/bin:/bin", "HOME": tmp, "RUNNER_TEMP": tmp},
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             return result.returncode, result.stdout
@@ -83,6 +83,15 @@ class CheckMacAppTest(unittest.TestCase):
                 code, output = self.check(**broken)
                 self.assertNotEqual(code, 0, output)
                 self.assertIn("URL: http://", output)  # 起動はしていて、そのあとで止まっている
+
+    def test_models_only_when_asked(self):
+        """モデルの通し実行は、頼んだときだけ動かす（「リリース」と「配布用のアプリ」では動かさない）。"""
+        code, output = self.check()
+        self.assertNotIn("smoke_models", output)
+        code, output = self.check("models")
+        self.assertEqual(code, 0, output)
+        self.assertIn("python: tests/smoke_models.py", output)
+        self.assertNotIn("URL:", output)
 
 
 if __name__ == "__main__":

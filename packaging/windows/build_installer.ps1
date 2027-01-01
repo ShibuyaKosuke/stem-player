@@ -2,7 +2,9 @@
 # Python（python-build-standalone）と、uv.lock と同じ版の依存をすべて入れるので、使う人は uv などを入れなくてよい。
 #
 # 使い方: pwsh packaging/windows/build_installer.ps1
+#         -AppOnly を付けると、dist\windows にアプリを作るところまでで終わる（check_models.ps1 で確かめる用）
 # 必要なもの: uv、Visual Studio（C++ の再頒布用 DLL）、gcc（MinGW-w64）、Inno Setup 6
+param([switch]$AppOnly)
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true  # コマンドが失敗したら止める
 Set-Location (Join-Path $PSScriptRoot "..\..")
@@ -59,6 +61,8 @@ $PSNativeCommandUseErrorActionPreference = $false  # ライブラリの中には
 & $python -m compileall -q -j 0 --invalidation-mode unchecked-hash "$home_\Lib" | Out-Null
 $PSNativeCommandUseErrorActionPreference = $true
 & $python -m compileall -q -f --invalidation-mode unchecked-hash "$stage\app"
+
+if ($AppOnly) { Write-Host "作成しました: $stage"; exit 0 }
 
 Write-Host "== インストーラにまとめる"
 $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
