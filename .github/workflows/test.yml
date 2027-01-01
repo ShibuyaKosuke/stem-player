@@ -42,7 +42,7 @@ jobs:
             fi
           fi
           printf 'tree=%s\npassed=%s\n' "$TREE" "$PASSED" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.check.outputs.passed == 'true'
         with:
           name: coverage-main
@@ -67,7 +67,7 @@ jobs:
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=lcov --test-reporter-destination=coverage/js-node.lcov
           tests/*.test.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-web
           path: coverage/
@@ -88,7 +88,7 @@ jobs:
           uv run --no-project --python 3.11 --with numpy==2.2.6 --with soundfile==0.14.0 --with onnxruntime==1.32.0 --with av==18.1.1 --with segno==1.6.6
           --with huggingface-hub==2.7.0 --with coverage==7.18.0
           coverage run --data-file=coverage/.coverage.python -m unittest discover -v tests
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-python
           path: coverage/
@@ -112,7 +112,7 @@ jobs:
           sh -c "playwright install --with-deps chromium && coverage run --data-file=coverage/.coverage.ui -m unittest -v tests.test_ui"
         env:
           STEM_PLAYER_JS_COVERAGE: coverage/js-browser.lcov
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-ui
           path: coverage/
@@ -134,7 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: coverage-*
           path: coverage
@@ -151,14 +151,14 @@ jobs:
           python tests/coverage_report.py coverage --changed changed.txt --base main/coverage.json --json coverage.json
           | tee report.md >> "$GITHUB_STEP_SUMMARY"
       # main の結果は、プルリクエストで差を出すために残す
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: coverage-main
           path: coverage.json
           retention-days: 90
       # すべて合格したら、確かめた中身の名前で残す（main に入ったときに、同じ中身なら動かさないため）
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: needs.web.result == 'success' && needs.python.result == 'success' && needs.ui.result == 'success'
         with:
           name: tested-${{ needs.tested.outputs.tree }}

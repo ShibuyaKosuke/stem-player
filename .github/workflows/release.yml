@@ -106,7 +106,7 @@ jobs:
           codesign --verify --deep --strict "$INSTALLED"
           spctl --assess --type execute -vv "$INSTALLED"  # ダウンロードした人の Mac で、止められずに開けるか
           packaging/check_mac_app.sh "$INSTALLED"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-mac
           path: dist/Stem-Player-mac-arm64.dmg
@@ -136,7 +136,7 @@ jobs:
         run: packaging/windows/build_installer.ps1
       - name: 入れて、動かして、消す
         run: packaging/windows/test_installer.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: dist/Stem-Player-windows-x64-setup.exe
@@ -156,7 +156,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: dist

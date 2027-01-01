@@ -59,7 +59,7 @@ jobs:
         run: |
           ditto -c -k --sequesterRsrc --keepParent "$APP" dist/Stem-Player-mac.zip
           du -sh dist/Stem-Player-mac.zip | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Stem-Player-mac
           path: dist/Stem-Player-mac.zip
@@ -84,13 +84,13 @@ jobs:
         run: packaging/windows/build_installer.ps1
       - name: 入れて、動かして、消す（uv・ffmpeg・Visual C++ の再頒布パッケージを使わない）
         run: packaging/windows/test_installer.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: Stem-Player-windows-screen
           path: dist/windows-screen.png
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Stem-Player-windows
           path: dist/Stem-Player-windows-x64-setup.exe

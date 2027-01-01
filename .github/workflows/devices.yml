@@ -71,7 +71,7 @@ jobs:
         env:
           STEM_PLAYER_PRINT_OUT: ${{ runner.temp }}/print
       # アプリのウィンドウから作った譜面の PDF と、印刷の画面の画像（tests/test_print.py）
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: print-${{ runner.os }}
