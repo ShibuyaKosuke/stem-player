@@ -55,6 +55,8 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 
 「書き出す」で、聞いているとおり（ミュート・ソロ・音量・パン、速度・キー）に混ぜた音を、WAV・MP3・M4A で保存します。範囲は曲全体かリピートの区間、クリックも入れられます。ギター抜きなどのマイナスワン音源や、遅くした練習用の音源が作れます。
 
+ドラム・ベース・ギターの演奏とコードは、MIDI でも保存できます（ギターは6パートで分けた曲だけ）。小節とテンポも付くので、音楽ソフト（DAW）で開いて直せます。
+
 ### 印刷とPDF
 
 「印刷・PDF」で、コードと歌詞を A4 の譜面にまとめて、印刷するか PDF に保存します。コードだけ・歌詞だけ、文字の大きさ、1枚に収めるかを選べます。詳しくは Wiki の「印刷とPDF」。
@@ -114,11 +116,14 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 - `beats.py` 拍と小節頭の検出
 - `chords.py` コードの推定
 - `tab.py` ギター・ベースのタブ譜の採譜と、弦・フレットへの割り当て
+- `drums.py` ドラムの採譜（MIDI の書き出しに使う）
 - `models/basic_pitch/` 採譜のモデル（[Basic Pitch](https://github.com/spotify/basic-pitch)、Apache License 2.0）
+- `models/drums/` ドラムの採譜のモデル（[E-GMD](https://magenta.tensorflow.org/datasets/e-gmd)、CC BY 4.0 で学習）
 - `models/stem_fission/` Stem Fission の推論のコード（Meta、MIT License）
 - `web/engine.js` 同期再生・リピート・速度とキーの変更・パン・カウントイン・クリック（AudioWorklet）
 - `web/sheet.js` 印刷と PDF の譜面の計算、`paper.py` 印刷と PDF の保存
 - `web/render.js` 書き出す音を、再生と同じエンジンで作る（Web Worker）
+- `web/midi.js` 採譜した音符とコードから MIDI ファイルを作る計算
 - `web/bars.js` 検出した小節頭の乱れを直す計算と、リピートの前に数える拍の計算
 - `web/chords.js` コード名の表記・移調と、小節への割り当て
 - `web/tabedit.js` タブ譜の手直しの計算（弦の移し替え、目盛りへのそろえ方など）
@@ -128,7 +133,7 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 
 ## テスト
 
-    node --test tests/*.test.mjs   # 再生エンジン（速度・キー・区間リピート・パン・カウントイン・クリック）、書き出しの音作り、コードの表記
+    node --test tests/*.test.mjs   # 再生エンジン（速度・キー・区間リピート・パン・カウントイン・クリック）、書き出しの音作り、MIDI、コードの表記
     .venv/bin/python -m unittest discover tests   # API、曲の追加から分割まで、コードの推定、タブ譜の採譜、歌詞の手直し、曲の整理、各ジョブ
 
 画面の操作のテスト（Playwright）と、実機で手で確かめることは、Wiki の「開発者向け」にあります。
@@ -139,4 +144,4 @@ Apple シリコンの Mac（macOS 14 以降）で使えます。[最新のリリ
 
 ## ライセンス
 
-[MIT](LICENSE)。`models/basic_pitch/` のモデルは Spotify の Basic Pitch のもので、Apache License 2.0（[models/basic_pitch/LICENSE](models/basic_pitch/LICENSE)）です。
+[MIT](LICENSE)。`models/basic_pitch/` のモデルは Spotify の Basic Pitch のもので、Apache License 2.0（[models/basic_pitch/LICENSE](models/basic_pitch/LICENSE)）です。`models/drums/` のモデルは、Google LLC の Expanded Groove MIDI Dataset（CC BY 4.0）で学習したものです（[models/drums/README.md](models/drums/README.md)）。

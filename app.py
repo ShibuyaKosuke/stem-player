@@ -35,6 +35,7 @@ PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/chords.js": ("chords.js", "text/javascript"),
          "/sheet.js": ("sheet.js", "text/javascript"),
          "/tabedit.js": ("tabedit.js", "text/javascript"),
+         "/midi.js": ("midi.js", "text/javascript"),
          "/lyricfit.js": ("lyricfit.js", "text/javascript"),
          "/engine.js": ("engine.js", "text/javascript"),
          "/render.js": ("render.js", "text/javascript"),
@@ -107,6 +108,12 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] in ("tab", "bass-tab"):
             instrument = "bass" if parts[3] == "bass-tab" else "guitar"
             return self.reply_edited(parts[2], TABS[instrument], lambda: library.tab(parts[2], instrument))
+        if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "drums":
+            try:
+                if data := library.drums(parts[2]):
+                    return self.reply(data)
+            except ValueError as e:  # 同期の途中などで読めない
+                return self.reply({"error": str(e)}, 503)
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "sections":
             try:
                 if (data := library.sections(parts[2])) is not None:
@@ -308,6 +315,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"ok": True})
             if action in ("tab", "bass-tab") and library.transcribe_tab(song_id, "bass" if action == "bass-tab" else "guitar"):
                 return self.reply({"ok": True})
+            if action == "drums" and library.transcribe_drums(song_id):
+                return self.reply({"ok": True})
             if action == "adjust":
                 query = parse_qs(url.query)
                 try:
@@ -325,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"error": "見つかりません"}, 404)
 
     def export(self, query):
-        """画面で作った WAV（本文）を、指定の形式にして保存する。
+        """画面で作った WAV か MIDI（本文）を、指定の形式にして保存する。
         アプリの画面なら保存先を選ばせて保存し、Finder で表示する。ブラウザで開いているときは、ファイルを返す。"""
         try:
             fmt, name = query["format"][0], safe_name(query["name"][0])
@@ -337,8 +346,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": str(e)}, 400)
         filename = f"{name}.{EXPORT_FORMATS[fmt][0]}"
         with tempfile.TemporaryDirectory(prefix="stem-player-export-") as work:
-            wav, out = Path(work) / "mix.wav", Path(work) / filename
-            with wav.open("wb") as f:
+            source, out = Path(work) / "source", Path(work) / filename
+            with source.open("wb") as f:
                 left = length
                 while left > 0:
                     chunk = self.rfile.read(min(left, 1 << 20))
@@ -347,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
                     f.write(chunk)
                     left -= len(chunk)
             try:
-                encode(wav, out, fmt, query.get("title", [None])[0])
+                encode(source, out, fmt, query.get("title", [None])[0])
             except Exception as e:
                 return self.reply({"error": f"書き出せませんでした（{e}）"}, 500)
             if window is None:

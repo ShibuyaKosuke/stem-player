@@ -1,7 +1,7 @@
 """実際のMac・Windowsで、学習済みのモデルを使ってアプリの処理を通しで動かす（CIの「実機で動作確認」用）。
 
 短い合成音を曲として追加し、アプリと同じ流れで
-分割（Demucs）→ 拍と小節（Beat This!）→ コード → ギター・ベースのタブ譜（Basic Pitch）
+分割（Demucs）→ 拍と小節（Beat This!）→ コード → ギター・ベースのタブ譜（Basic Pitch）・ドラム
 を行い、結果ができることを確かめる。歌詞はWhisperの小さいモデル（tiny）で書き起こしが動くことだけ確かめる。
 
 使い方: uv run python tests/smoke_models.py（初回はモデルをダウンロードする）
@@ -110,6 +110,14 @@ def main():
     for instrument in ("guitar", "bass"):
         text = lib.tab_path(created["id"], instrument).read_text()
         print(f"  {instrument}: {text.count('fret')}音", flush=True)
+
+    print("ドラム（0.5秒ごとにキックが鳴る）", flush=True)
+    assert lib.transcribe_drums(created["id"])
+    wait(lib, created["id"], ["drums"])
+    hits = lib.drums(created["id"])["notes"]
+    kicks = [n["start"] for n in hits if n["pitch"] == 36]
+    print(f"  {len(hits)}音、キック {len(kicks)}音: {kicks}", flush=True)
+    assert len([t for t in kicks if min(t % 0.5, 0.5 - t % 0.5) < 0.05]) >= 12, "分割したドラムから、キックの半分以上を聞き取れる"
 
     print("歌詞（Whisper tiny で、書き起こしが動くことと、2回目からは通信しないこと）", flush=True)
     import lyrics

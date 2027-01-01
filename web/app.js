@@ -2209,7 +2209,8 @@ function stageKeydown(e) {
 
 /* ---------- 書き出し ----------
    選んだパートを、聞いているとおりに混ぜて書き出す。音は render.js（Web Worker）で再生と同じエンジンを回して作り、
-   ファイルの形式への変換と保存はアプリ側（/api/export、PyAV）で行う。 */
+   ファイルの形式への変換と保存はアプリ側（/api/export、PyAV）で行う。
+   MIDI は音ではなく、採譜した音符とコードから作る（midi.js）。ミュートや音量は関係しない。 */
 let exporting = null; // 書き出し中なら { worker, cancelled }
 
 /** 鳴っているパート（ミュート・ソロを反映）。 */
@@ -2218,13 +2219,38 @@ function audibleTracks() {
   return player.tracks.filter(t => !(t.mute || (solo && !t.solo)) && t.volume > 0);
 }
 
-function openExport() {
-  const song = currentSong(), audible = audibleTracks();
-  if (!song || !player.tracks.length) return;
+const exportFormat = () => document.querySelector('[name=export-format]:checked').value;
+// MIDI に入れられるもの。program は音色の番号（27: エレキギター、33: エレキベース、0: ピアノ。ドラムは標準のセット）。
+// field と path は、採譜の結果の、曲の情報のキーと API の名前（コードは採譜がいらない）
+const MIDI_PARTS = {
+  drums: { label: 'ドラム', name: 'Drums', program: 0, drums: true, field: 'drums', path: 'drums' },
+  bass: { label: 'ベース', name: 'Bass', program: 33, field: TAB_KINDS.bass.field, path: TAB_KINDS.bass.path },
+  guitar: { label: 'ギター', name: 'Guitar', program: 27, field: TAB_KINDS.guitar.field, path: TAB_KINDS.guitar.path },
+  chords: { label: 'コード', name: 'Chords', program: 0, held: true },
+};
+const chosenMidi = () => Object.keys(MIDI_PARTS).filter(part => $(`export-midi-${part}`).checked);
+
+/** 選んだ形式に合わせて、音と MIDI で違う項目を出し分ける。 */
+function showExportFormat() {
+  const midi = exportFormat() === 'mid', audible = audibleTracks(), silent = player.tracks.filter(t => !audible.includes(t));
   const names = tracks => tracks.map(t => STEMS[t.stem][0]).join('・');
-  const silent = player.tracks.filter(t => !audible.includes(t));
-  setText('export-parts', !audible.length ? '鳴っているパートがありません。ミュートやソロを見直してください。'
-    : `${names(audible)}を、今の音量とパンで混ぜます。${silent.length ? `（${names(silent)}は入れません）` : ''}`);
+  setText('export-parts', midi ? '採譜した音符とコードを、小節とテンポを付けて保存します。ミュートや音量は関係しません。'
+    : !audible.length ? '鳴っているパートがありません。ミュートやソロを見直してください。'
+      : `${names(audible)}を、今の音量とパンで混ぜます。${silent.length ? `（${names(silent)}は入れません）` : ''}`);
+  $('export-midi').hidden = !midi;
+  $('export-click-row').hidden = midi;
+  $('export-start').disabled = !!exporting || !(midi ? chosenMidi() : audible).length;
+}
+
+function openExport() {
+  const song = currentSong();
+  if (!song || !player.tracks.length) return;
+  for (const [part, { field }] of Object.entries(MIDI_PARTS)) {
+    const usable = field ? song.stems.includes(part) : chords.lines.length > 0, ready = !field || song[field] === 'done';
+    $(`export-midi-${part}`).disabled = !usable;
+    $(`export-midi-${part}`).checked = usable && (ready || part !== 'guitar'); // ドラムとベースは、採譜していなくても入れる
+    setText(`export-midi-${part}-note`, !usable ? (field ? '（6パートで分けた曲だけ）' : '（コードがありません）') : ready ? '' : '（書き出すときに採譜します）');
+  }
   const loop = player.loop;
   $('export-loop').disabled = !loop;
   if (!loop) document.querySelector('[name=export-range][value=all]').checked = true;
@@ -2239,62 +2265,107 @@ function openExport() {
   $('export-click').checked = player.metronome && bars.list.length > 0;
   setText('export-progress', '');
   setText('export-error', '');
-  $('export-start').disabled = !audible.length;
+  showExportFormat();
   $('export-dialog').showModal();
 }
 
-/** ファイル名（拡張子なし）。入れないパートがあれば「〇〇抜き」などを付ける。 */
-function exportName(song, audible, rate, key, range) {
+/** 入れないパートがあれば、ファイル名に付ける「〇〇抜き」など。 */
+function mixName(audible) {
   const silent = player.tracks.filter(t => !audible.includes(t));
-  const parts = !silent.length ? '' : audible.length === 1 ? `${STEMS[audible[0].stem][0]}のみ`
+  return !silent.length ? '' : audible.length === 1 ? `${STEMS[audible[0].stem][0]}のみ`
     : `${silent.map(t => STEMS[t.stem][0]).join('・')}抜き`;
+}
+
+/** MIDI に入れられるものの一部だけを選んだときに、ファイル名に付ける「ギター・コード」など。 */
+function midiName(chosen) {
+  const all = Object.keys(MIDI_PARTS).filter(part => !$(`export-midi-${part}`).disabled);
+  return chosen.length < all.length ? chosen.map(part => MIDI_PARTS[part].label).join('・') : '';
+}
+
+/** ファイル名（拡張子なし）。parts は、入れたパートの説明。 */
+function exportName(song, parts, rate, key, range) {
   const extra = [parts, rate !== 1 ? `${Math.round(rate * 100)}%` : '', key ? `キー${key > 0 ? '+' : ''}${key}` : '',
     range ? sectionRange(range) : ''].filter(Boolean);
   return `${song.title}${extra.length ? `（${extra.join('・')}）` : ''}`;
+}
+
+/** 鳴っているパートを再生と同じ音に混ぜ、WAV にする。やめたときは null。 */
+async function makeMix(job, song, audible, { start, end, rate, key, click }, progress) {
+  // 再生用の音はエンジン側へ渡してあるので、鳴っているパートだけ読み直す
+  const stems = [];
+  for (const [k, track] of audible.entries()) {
+    progress(`パートを読み込んでいます…（${k + 1} / ${audible.length}）`);
+    const res = await fetch(`/api/songs/${song.id}/stems/${track.stem}`);
+    if (!res.ok) throw new Error('ステムのファイルが見つかりません');
+    const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+    if (job.cancelled) return null;
+    stems.push({ l: toInt16(buffer.getChannelData(0)), r: toInt16(buffer.getChannelData(buffer.numberOfChannels - 1)),
+      target: track.volume, panTarget: track.pan });
+  }
+  const length = Math.max(...stems.map(s => s.l.length));
+  const beats = click ? bars.list.flatMap(b => b.beats.map((at, i) => ({ at, number: i + 1 }))) : null;
+  progress('音を作っています… 0%');
+  const { l, r } = await new Promise((resolve, reject) => {
+    const worker = job.worker = new Worker('render.js');
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'progress') progress(`音を作っています… ${data.percent}%`);
+      else { worker.terminate(); resolve(data); }
+    };
+    worker.onerror = event => { worker.terminate(); reject(new Error(event.message || '音を作れませんでした')); };
+    worker.postMessage({ stems, onsets: findOnsets(stems, length), length, rate, semitones: key, start, end, beats,
+      clickVolume: Number($('click-volume').value) }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
+  });
+  return wavFile(l, r);
+}
+
+/** まだ採譜していないパートを採譜し、終わるまで待つ。画面を閉じても、始めた採譜は続ける（次に使える）。 */
+async function transcribePart(job, id, { label, field, path }, progress) {
+  const song = () => songs.find(s => s.id === id);
+  const working = () => ['queued', 'processing'].includes(song()?.[field]);
+  if (song()?.[field] === 'done') return;
+  if (!working()) { await api(`/${id}/${path}`, { method: 'POST' }); await refresh(); }
+  while (working() && !job.cancelled) {
+    progress(song()[field] === 'queued' ? `${label}の採譜の順番を待っています…` : `${label}の音を聞き取っています… ${song()[`${field}_progress`] ?? 0}%`);
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  if (!job.cancelled && song()?.[field] !== 'done') throw new Error(`${label}を採譜できませんでした${song()?.[`${field}_error`] ? `（${song()[`${field}_error`]}）` : ''}`);
+}
+
+/** 選んだパートとコードから、MIDI ファイルの中身を作る。やめたときは null。 */
+async function makeMidi(job, song, chosen, { start, end, rate, key }, progress) {
+  const options = { bars: bars.list, key: chords.data?.key, start, end, rate, shift: key };
+  const harmony = chosen.includes('chords') ? chordNotes(chords.lines, bars.data.beats) : [];
+  const parts = [];
+  for (const part of chosen) {
+    const about = MIDI_PARTS[part];
+    if (about.field) await transcribePart(job, song.id, about, progress);
+    if (job.cancelled) return null;
+    // タブ譜は、表示していない楽器のものは手元にないので、読み直す
+    parts.push({ ...about, notes: about.field ? (await api(`/${song.id}/${about.path}`)).notes : harmony });
+  }
+  const file = midiFile({ parts, ...options });
+  if (!file) throw new Error('選んだ範囲に、MIDI にできる音がありません');
+  return file;
 }
 
 async function startExport(e) {
   e.preventDefault();
   const song = currentSong(), audible = audibleTracks();
   const range = document.querySelector('[name=export-range]:checked').value === 'loop' ? { ...player.loop } : null;
-  const format = document.querySelector('[name=export-format]:checked').value;
+  const format = exportFormat(), midi = format === 'mid' ? chosenMidi() : null;
   const tempo = $('export-tempo').checked, rate = tempo ? player.rate : 1, key = tempo ? player.key : 0;
-  const click = $('export-click').checked;
+  const how = { start: range?.start ?? 0, end: range?.end ?? player.duration, rate, key, click: $('export-click').checked };
+  const name = exportName(song, midi ? midiName(midi) : mixName(audible), rate, key, range);
   const job = exporting = { worker: null, cancelled: false };
   $('export-start').disabled = true;
   setText('export-error', '');
   const progress = text => { if (exporting === job) setText('export-progress', text); };
   try {
-    // 再生用の音はエンジン側へ渡してあるので、鳴っているパートだけ読み直す
-    const stems = [];
-    for (const [k, track] of audible.entries()) {
-      progress(`パートを読み込んでいます…（${k + 1} / ${audible.length}）`);
-      const res = await fetch(`/api/songs/${song.id}/stems/${track.stem}`);
-      if (!res.ok) throw new Error('ステムのファイルが見つかりません');
-      const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
-      if (job.cancelled) return;
-      stems.push({ l: toInt16(buffer.getChannelData(0)), r: toInt16(buffer.getChannelData(buffer.numberOfChannels - 1)),
-        target: track.volume, panTarget: track.pan });
-    }
-    const length = Math.max(...stems.map(s => s.l.length));
-    const start = range?.start ?? 0, end = range?.end ?? player.duration;
-    const beats = click ? bars.list.flatMap(b => b.beats.map((at, i) => ({ at, number: i + 1 }))) : null;
-    progress('音を作っています… 0%');
-    const { l, r } = await new Promise((resolve, reject) => {
-      const worker = job.worker = new Worker('render.js');
-      worker.onmessage = ({ data }) => {
-        if (data.type === 'progress') progress(`音を作っています… ${data.percent}%`);
-        else { worker.terminate(); resolve(data); }
-      };
-      worker.onerror = event => { worker.terminate(); reject(new Error(event.message || '音を作れませんでした')); };
-      worker.postMessage({ stems, onsets: findOnsets(stems, length), length, rate, semitones: key, start, end, beats,
-        clickVolume: Number($('click-volume').value) }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
-    });
+    const body = await (midi ? makeMidi(job, song, midi, how, progress) : makeMix(job, song, audible, how, progress));
     if (job.cancelled) return;
-    progress(`${format.toUpperCase()} にしています…`);
-    const name = exportName(song, audible, rate, key, range);
+    progress(`${midi ? 'MIDI' : format.toUpperCase()} にしています…`);
     const res = await fetch(`/api/export?format=${format}&name=${encodeURIComponent(name)}&title=${encodeURIComponent(song.title)}`,
-      { method: 'POST', headers: { 'X-Stem-Player': '1' }, body: wavFile(l, r) });
+      { method: 'POST', headers: { 'X-Stem-Player': '1' }, body });
     if (job.cancelled) return;
     if (!res.ok) throw new Error((await res.json()).error || '書き出せませんでした');
     if (res.headers.get('Content-Type')?.startsWith('application/json')) { // アプリの画面: 保存先を選んで保存した
@@ -2309,7 +2380,7 @@ async function startExport(e) {
   } catch (error) {
     if (exporting === job) { setText('export-progress', ''); setText('export-error', error.message); }
   } finally {
-    if (exporting === job) { exporting = null; $('export-start').disabled = false; }
+    if (exporting === job) { exporting = null; showExportFormat(); }
   }
 }
 
@@ -2774,6 +2845,7 @@ addEventListener('keydown', stageKeydown, true); // いつものキー操作よ�
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) closeStage(); }); // Esc で全画面をやめたとき
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
 $('export-form').onsubmit = startExport;
+$('export-form').onchange = showExportFormat;
 $('export-cancel').onclick = cancelExport;
 $('export-dialog').oncancel = e => { e.preventDefault(); cancelExport(); };
 $('section').onchange = () => {

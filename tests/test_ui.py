@@ -6,6 +6,7 @@ Playwright がなければ飛ばす。手元で動かすとき:
 Chromium の代わりに手元の Chrome を使うときは、STEM_PLAYER_CHROME にその場所を入れる。
 STEM_PLAYER_JS_COVERAGE にファイルの場所を入れると、画面で実行された JavaScript の行を lcov の形で書く（CI のカバー率）。
 """
+import io
 import json
 import os
 import re
@@ -995,6 +996,74 @@ class UiTest(unittest.TestCase):
         import av as pyav
         with pyav.open(str(path)) as container:
             self.assertAlmostEqual(container.duration / 1e6, fixture.SECONDS * 2, delta=0.2, msg="半分の速さで2倍の長さ")
+
+    def midi_tracks(self, name):
+        """書き出した MIDI を保存して、{ トラックの名前: [(音の高さ, 強さ)] } を返す。name はファイル名。"""
+        with self.page.expect_download() as download:
+            self.page.click("#export-start")
+        self.assertEqual(download.value.suggested_filename, name)
+        path = self.tmp / "out.mid"
+        download.value.save_as(path)
+        midi = path.read_bytes()
+        self.assertEqual(midi[:10], b"MThd\0\0\0\x06\0\1")
+        conductor, *tracks = midi.split(b"MTrk")[1:]
+        self.assertIn(b"\xff\x51\x03\x07\xa1\x20", conductor, "120BPM")
+        out = {}
+        for track in tracks:
+            length = track[track.index(b"\xff\x03") + 2]
+            title = track[track.index(b"\xff\x03") + 3:][:length].decode()
+            out[title] = [(track[i + 1], track[i + 2]) for i in range(len(track) - 2)
+                          if track[i] & 0xF0 == 0x90 and track[i + 1] < 128 and 0 < track[i + 2] < 128]
+        return out
+
+    def test_export_midi(self):
+        """ドラムとベースは、採譜していなければ採譜してから MIDI に入れる。ミュートは関係しない。"""
+        results = {"drums.py": {"notes": [{"start": 1, "pitch": 36, "velocity": 101}, {"start": 1.5, "pitch": 38, "velocity": 64}]},
+                   "tab.py": {"instrument": "bass", "tuning": [28, 33, 38, 43], "tuning_name": "standard", "capo": 0, "detected": [],
+                              "notes": [{"start": 2, "end": 3, "pitch": 31, "string": 4, "fret": 3}]}}
+        ran, fail = [], set()
+
+        def start(command, **options):  # 採譜のモデルの代わり
+            name = Path(command[0]).name
+            ran.append(name)
+            if name not in fail:
+                Path(command[2]).write_text(json.dumps(results[name]))
+            return mock.Mock(stdout=io.StringIO("失敗の理由\n" if name in fail else "progress 50\n"), wait=lambda: int(name in fail))
+
+        self.open_song()
+        for mute in self.page.locator(".lane .mute").all():
+            mute.click()
+        self.js("changeKey(2)")
+        self.page.click("#export")
+        self.assertTrue(self.page.is_disabled("#export-start"), "鳴っているパートがないので、音は書き出せない")
+        self.assertTrue(self.page.is_hidden("#export-midi"))
+        self.page.check("[name=export-format][value=mid]")
+        self.assertTrue(self.page.is_hidden("#export-click-row"))
+        for part in ("drums", "bass", "guitar", "chords"):
+            self.assertTrue(self.page.is_checked(f"#export-midi-{part}"), part)
+        self.assertEqual([self.text(f"#export-midi-{part}-note") for part in ("drums", "bass", "guitar")],
+                         ["（書き出すときに採譜します）", "（書き出すときに採譜します）", ""])
+        with mock.patch.object(separator, "start", start):
+            fail.add("drums.py")
+            self.page.click("#export-start")
+            self.page.wait_for_function("document.getElementById('export-error').textContent")
+            self.assertEqual(self.text("#export-error"), "ドラムを採譜できませんでした（失敗の理由）")
+            fail.clear()
+            tracks = self.midi_tracks("一曲目（キー+2）.mid")
+        self.assertEqual(list(tracks), ["Drums", "Bass", "Guitar", "Chords"])
+        self.assertEqual(tracks["Drums"], [(36, 101), (38, 64)], "ドラムは、キーを変えても楽器は変わらない")
+        self.assertEqual(tracks["Bass"], [(33, 80)], "ほかは、キーのぶんだけ上がる")
+        self.assertEqual([pitch for pitch, _ in tracks["Guitar"]], [n["pitch"] + 2 for n in fixture.guitar_notes()])
+        self.assertEqual(ran, ["drums.py", "drums.py", "tab.py"], "採譜は、まだのものだけ")
+
+        self.page.uncheck("#export-midi-chords")
+        self.page.uncheck("#export-midi-guitar")
+        self.assertEqual(list(self.midi_tracks("一曲目（ドラム・ベース・キー+2）.mid")), ["Drums", "Bass"], "2回目は、採譜し直さない")
+        self.page.uncheck("#export-midi-drums")
+        self.page.uncheck("#export-midi-bass")
+        self.assertTrue(self.page.is_disabled("#export-start"), "入れるものがない")
+        self.page.check("[name=export-format][value=wav]")
+        self.assertTrue(self.page.is_hidden("#export-midi"))
 
     def test_stage(self):
         self.page.select_option("#setlist", "live")
