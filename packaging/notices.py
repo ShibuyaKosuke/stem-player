@@ -23,6 +23,8 @@ https://github.com/ShibuyaKosuke/stem-player
 - libsoxr: LGPL version 2.1 以降  https://sourceforge.net/projects/soxr/
 - libsndfile: LGPL version 2.1 以降  https://github.com/libsndfile/libsndfile
 - Basic Pitch のモデル: Apache License 2.0  https://github.com/spotify/basic-pitch
+- ドラムの採譜のモデル: MIT License。Expanded Groove MIDI Dataset（Google LLC、CC BY 4.0）で学習
+  https://magenta.tensorflow.org/datasets/e-gmd
 - Stem Fission: MIT License  https://github.com/facebookresearch/stem-fission
   （「最高音質」の分割。学習済みの重みは、初めて使うときに https://huggingface.co/facebook/stem-fission から取ってきます）
 """

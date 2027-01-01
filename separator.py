@@ -336,7 +336,7 @@ def move_folder(source, target):
     shutil.rmtree(source, ignore_errors=True)
 
 
-CANCELLABLE = ("separate", "lyrics", *TABS.values())  # 中止できる処理。拍とコードの解析は短く、ほかの機能の前提になるので止めない
+CANCELLABLE = ("separate", "lyrics", "drums", *TABS.values())  # 中止できる処理。拍とコードの解析は短く、ほかの機能の前提になるので止めない
 # 中止した分割。以前の版でも「失敗」として扱えて、やり直せるようにする
 CANCELLED = {"status": "error", "error": "分割を中止しました。", "progress": 0, "cancelled": True}
 
@@ -435,6 +435,14 @@ class Library:
                 data["lines"] = edits
             data["edited"] = edits is not None
             return data
+
+    def drums(self, song_id):
+        """ドラムの採譜の結果（{ notes: [{ start, pitch, velocity }] }）。"""
+        with self.lock:
+            song = self.songs.get(song_id)
+            if not song or song["drums"] != "done":
+                return None
+            return read_json(LIBRARY / song_id / "drums.json", "ドラムの採譜の結果", dict)
 
     def _read_edits(self, song_id, kind):
         """手直し（{kind}_edits.json）。直していなければ None、読めなければ ValueError。"""
@@ -727,7 +735,7 @@ class Library:
                 "status": "queued", "progress": 0, "error": None,
                 "beats": None, "first_beat": None, "bar_scale": 1, "chords": None,
                 "lyrics": None, "lyrics_progress": 0, "tab": None, "tab_progress": 0,
-                "bass_tab": None, "bass_tab_progress": 0}
+                "bass_tab": None, "bass_tab_progress": 0, "drums": None, "drums_progress": 0}
         with self.lock:
             self.songs[song_id] = song
             self._save(song)
@@ -811,6 +819,10 @@ class Library:
         """ギターかベースのステムからタブ譜を採譜する予約をする。"""
         return self._reserve(song_id, TABS[instrument], instrument, resume)
 
+    def transcribe_drums(self, song_id, resume=False):
+        """ドラムのステムから、打った音を聞き取る予約をする（MIDI の書き出しに使う）。"""
+        return self._reserve(song_id, "drums", "drums", resume)
+
     def _reserve(self, song_id, kind, stem, resume):
         """終わったら捨てる手直し（今あるもの）を song[f"{kind}_discards"] に覚える。途中で届いた手直しは残す。
         resume は、前回の終了で中断されたものの続き（覚えたものを変えない）。"""
@@ -827,7 +839,7 @@ class Library:
         return True
 
     def cancel(self, song_id, job):
-        """このパソコンで順番待ちか実行中の、分割（separate）・書き起こし（lyrics）・採譜（tab / bass_tab）を中止する。"""
+        """このパソコンで順番待ちか実行中の、分割（separate）・書き起こし（lyrics）・採譜（tab / bass_tab / drums）を中止する。"""
         with self.lock:
             song = self.songs.get(song_id)
             if not song or job not in CANCELLABLE or song.get("worker") not in (None, DEVICE):
@@ -1029,7 +1041,7 @@ class Library:
             return None
         for key, value in (("artist", ""), ("beats", None), ("first_beat", None), ("bar_scale", 1), ("chords", None),
                            ("lyrics", None), ("lyrics_progress", 0), ("tab", None), ("tab_progress", 0),
-                           ("bass_tab", None), ("bass_tab_progress", 0)):
+                           ("bass_tab", None), ("bass_tab_progress", 0), ("drums", None), ("drums_progress", 0)):
             song.setdefault(key, value)
         self.mtimes[song["id"]] = mtime
         return song
@@ -1063,6 +1075,9 @@ class Library:
         if song["lyrics"] in ("queued", "processing"):
             song["lyrics"] = None
             self.transcribe(song["id"], resume=True)
+        if song["drums"] in ("queued", "processing"):
+            song["drums"] = None
+            self.transcribe_drums(song["id"], resume=True)
         for instrument, kind in TABS.items():
             if song[kind] in ("queued", "processing"):
                 song[kind] = None
@@ -1270,6 +1285,9 @@ class Library:
             return
         if job == "lyrics":
             self._run_with_progress(song, "lyrics", folder / "stems" / "vocals.flac")
+            return
+        if job == "drums":
+            self._run_with_progress(song, "drums", folder / "stems" / "drums.flac")
             return
         if job in TABS.values():
             instrument = next(i for i, k in TABS.items() if k == job)

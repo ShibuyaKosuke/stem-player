@@ -108,6 +108,12 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] in ("tab", "bass-tab"):
             instrument = "bass" if parts[3] == "bass-tab" else "guitar"
             return self.reply_edited(parts[2], TABS[instrument], lambda: library.tab(parts[2], instrument))
+        if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "drums":
+            try:
+                if data := library.drums(parts[2]):
+                    return self.reply(data)
+            except ValueError as e:  # 同期の途中などで読めない
+                return self.reply({"error": str(e)}, 503)
         if len(parts) == 4 and parts[:2] == ["api", "songs"] and parts[3] == "sections":
             try:
                 if (data := library.sections(parts[2])) is not None:
@@ -308,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
                     song_id, "bass" if action == "reset-bass-tab" else "guitar"):
                 return self.reply({"ok": True})
             if action in ("tab", "bass-tab") and library.transcribe_tab(song_id, "bass" if action == "bass-tab" else "guitar"):
+                return self.reply({"ok": True})
+            if action == "drums" and library.transcribe_drums(song_id):
                 return self.reply({"ok": True})
             if action == "adjust":
                 query = parse_qs(url.query)

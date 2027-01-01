@@ -1,4 +1,4 @@
-/* タブ譜とコードから MIDI ファイルを作る計算。画面には触らない。tests/midi.test.mjs でテストする。
+/* ドラムとタブ譜とコードから MIDI ファイルを作る計算。画面には触らない。tests/midi.test.mjs でテストする。
    画面の小節と拍を、そのまま MIDI の小節と拍にする。演奏の速さの揺れは、テンポの変化として書く。
    こうすると、音の鳴る時刻（秒）は元の曲と同じまま、音楽ソフトの小節線にも合う。 */
 const PPQ = 480;         // 1拍を分ける細かさ（ティック）
@@ -6,7 +6,9 @@ const MIDI_EARLY = 0.06; // 検出された拍より、実際の音が少し早�
 const EVEN = 0.025;      // 小節の中の拍のずれがこれ以内なら、検出の刻み（20ms）による揺れとみなし、小節の中は同じテンポにする
 const HOLE = 4;          // 拍の間隔がふつうの何倍より長ければ、拍を検出できていない所とみなし、ふつうの速さの拍で埋めるか
 const LONGEST = 16;      // これより拍の多い小節は、小節の頭を検出できていないとみなす
-const VELOCITY = 80;     // 音の強さ。タブ譜にもコードにも強さはないので、一定にする
+const VELOCITY = 80;     // 音の強さ。タブ譜とコードには強さがないので、一定にする
+const DRUM_CHANNEL = 9;  // ドラムに使うと決まっているチャンネル（10番）
+const DRUM_LENGTH = 0.1; // ドラムの音の長さ（秒）。打った時刻だけに意味がある
 
 /** コードの構成音を、ルートからの半音数で低い順に返す。suffix はコードの種類（「m7」「7(♭9)」など）。読み取れない部分は無視する。 */
 function chordTones(suffix) {
@@ -99,7 +101,8 @@ function midiGrid(bars, start, end, rate) {
 const keySharps = (key, shift) => [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][(((key.root + (key.minor ? 3 : 0) + shift) % 12) + 12) % 12];
 
 /** MIDI ファイルの中身（Uint8Array）を作る。
-    parts は [{ name, program, notes: [{ start, end, pitch }], held }]。held は、範囲の前から続く音も頭から鳴らすか（コード）。
+    parts は [{ name, program, notes: [{ start, end, pitch, velocity }], held, drums }]。
+    held は、範囲の前から続く音も頭から鳴らすか（コード）。drums なら、pitch は楽器の番号（キーで変えない）で、end はなくてよい。
     start・end は書き出す範囲（元の曲の秒）、rate は速度、shift は上げ下げする半音数、key は元の曲のキー（わからなければ null）。
     範囲に音が1つもなければ null。 */
 function midiFile({ parts, bars, key = null, start, end, rate = 1, shift = 0 }) {
@@ -108,9 +111,11 @@ function midiFile({ parts, bars, key = null, start, end, rate = 1, shift = 0 }) 
     const { tick, time: from, beat } = grid.findLast(g => g.time <= time) ?? grid[0];
     return Math.round(tick + (time - from) / beat * PPQ);
   };
-  const tracks = parts.map(({ name, program, notes, held }, channel) => {
+  const tracks = parts.map(({ name, program, notes: source, held, drums }, i) => {
+    const channel = drums ? DRUM_CHANNEL : i, up = drums ? 0 : shift;
+    const notes = drums ? source.map(n => ({ ...n, end: n.start + DRUM_LENGTH * rate })) : source;
     const ranges = notes.filter(n => n.start < end - MIDI_EARLY && (held ? n.end > start + MIDI_EARLY : n.start > start - MIDI_EARLY && n.end > start))
-      .map(n => ({ pitch: n.pitch + shift, on: tickAt(Math.max(0, n.start - start) / rate), off: tickAt((Math.min(n.end, end) - start) / rate) }))
+      .map(n => ({ pitch: n.pitch + up, velocity: n.velocity ?? VELOCITY, on: tickAt(Math.max(0, n.start - start) / rate), off: tickAt((Math.min(n.end, end) - start) / rate) }))
       .filter(n => n.pitch >= 0 && n.pitch <= 127).sort((a, b) => a.on - b.on || b.off - a.off);
     const events = [], sounding = new Map(); // 鳴っている音。高さごと
     for (const note of ranges) {
@@ -122,8 +127,8 @@ function midiFile({ parts, bars, key = null, start, end, rate = 1, shift = 0 }) 
       events.push(note);
     }
     return events.length && [{ tick: 0, bytes: midiText(3, name) }, { tick: 0, bytes: [0xC0 | channel, program] },
-      ...events.flatMap(({ pitch, on, off }) => [
-        { tick: on, order: 2, bytes: [0x90 | channel, pitch, VELOCITY] }, { tick: off, order: 1, bytes: [0x80 | channel, pitch, 0] }])];
+      ...events.flatMap(({ pitch, velocity, on, off }) => [
+        { tick: on, order: 2, bytes: [0x90 | channel, pitch, velocity] }, { tick: off, order: 1, bytes: [0x80 | channel, pitch, 0] }])];
   }).filter(Boolean);
   if (!tracks.length) return null;
 

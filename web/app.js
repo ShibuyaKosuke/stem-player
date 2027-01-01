@@ -2210,7 +2210,7 @@ function stageKeydown(e) {
 /* ---------- 書き出し ----------
    選んだパートを、聞いているとおりに混ぜて書き出す。音は render.js（Web Worker）で再生と同じエンジンを回して作り、
    ファイルの形式への変換と保存はアプリ側（/api/export、PyAV）で行う。
-   MIDI は音ではなく、タブ譜とコードの音符から作る（midi.js）。ミュートや音量は関係しない。 */
+   MIDI は音ではなく、採譜した音符とコードから作る（midi.js）。ミュートや音量は関係しない。 */
 let exporting = null; // 書き出し中なら { worker, cancelled }
 
 /** 鳴っているパート（ミュート・ソロを反映）。 */
@@ -2220,23 +2220,21 @@ function audibleTracks() {
 }
 
 const exportFormat = () => document.querySelector('[name=export-format]:checked').value;
-// MIDI に入れられるもの。program は音色の番号（27: エレキギター、33: エレキベース、0: ピアノ）
-const MIDI_PARTS = { guitar: { label: 'ギター', name: 'Guitar', program: 27 }, bass: { label: 'ベース', name: 'Bass', program: 33 },
-  chords: { label: 'コード', name: 'Chords', program: 0 } };
-
-/** MIDI に入れられない理由。入れられれば空。 */
-function midiMissing(song, part) {
-  if (part === 'chords') return chords.lines.length ? '' : '（コードがありません）';
-  if (!song.stems.includes(part)) return '（6パートで分けた曲だけ）';
-  return { done: '', queued: '（採譜を待っています）', processing: '（採譜しています）' }[song[TAB_KINDS[part].field]] ?? '（まだ採譜していません）';
-}
+// MIDI に入れられるもの。program は音色の番号（27: エレキギター、33: エレキベース、0: ピアノ。ドラムは標準のセット）。
+// field と path は、採譜の結果の、曲の情報のキーと API の名前（コードは採譜がいらない）
+const MIDI_PARTS = {
+  drums: { label: 'ドラム', name: 'Drums', program: 0, drums: true, field: 'drums', path: 'drums' },
+  bass: { label: 'ベース', name: 'Bass', program: 33, field: TAB_KINDS.bass.field, path: TAB_KINDS.bass.path },
+  guitar: { label: 'ギター', name: 'Guitar', program: 27, field: TAB_KINDS.guitar.field, path: TAB_KINDS.guitar.path },
+  chords: { label: 'コード', name: 'Chords', program: 0, held: true },
+};
 const chosenMidi = () => Object.keys(MIDI_PARTS).filter(part => $(`export-midi-${part}`).checked);
 
 /** 選んだ形式に合わせて、音と MIDI で違う項目を出し分ける。 */
 function showExportFormat() {
   const midi = exportFormat() === 'mid', audible = audibleTracks(), silent = player.tracks.filter(t => !audible.includes(t));
   const names = tracks => tracks.map(t => STEMS[t.stem][0]).join('・');
-  setText('export-parts', midi ? 'タブ譜とコードの音符を、小節とテンポを付けて保存します。ミュートや音量は関係しません。'
+  setText('export-parts', midi ? '採譜した音符とコードを、小節とテンポを付けて保存します。ミュートや音量は関係しません。'
     : !audible.length ? '鳴っているパートがありません。ミュートやソロを見直してください。'
       : `${names(audible)}を、今の音量とパンで混ぜます。${silent.length ? `（${names(silent)}は入れません）` : ''}`);
   $('export-midi').hidden = !midi;
@@ -2247,11 +2245,11 @@ function showExportFormat() {
 function openExport() {
   const song = currentSong();
   if (!song || !player.tracks.length) return;
-  for (const part of Object.keys(MIDI_PARTS)) {
-    const missing = midiMissing(song, part);
-    $(`export-midi-${part}`).disabled = !!missing;
-    $(`export-midi-${part}`).checked = !missing;
-    setText(`export-midi-${part}-note`, missing);
+  for (const [part, { field }] of Object.entries(MIDI_PARTS)) {
+    const usable = field ? song.stems.includes(part) : chords.lines.length > 0, ready = !field || song[field] === 'done';
+    $(`export-midi-${part}`).disabled = !usable;
+    $(`export-midi-${part}`).checked = usable && (ready || part !== 'guitar'); // ドラムとベースは、採譜していなくても入れる
+    setText(`export-midi-${part}-note`, !usable ? (field ? '（6パートで分けた曲だけ）' : '（コードがありません）') : ready ? '' : '（書き出すときに採譜します）');
   }
   const loop = player.loop;
   $('export-loop').disabled = !loop;
@@ -2320,15 +2318,30 @@ async function makeMix(job, song, audible, { start, end, rate, key, click }, pro
   return wavFile(l, r);
 }
 
-/** 選んだタブ譜とコードから、MIDI ファイルの中身を作る。 */
-async function makeMidi(song, chosen, { start, end, rate, key }) {
+/** まだ採譜していないパートを採譜し、終わるまで待つ。画面を閉じても、始めた採譜は続ける（次に使える）。 */
+async function transcribePart(job, id, { label, field, path }, progress) {
+  const song = () => songs.find(s => s.id === id);
+  const working = () => ['queued', 'processing'].includes(song()?.[field]);
+  if (song()?.[field] === 'done') return;
+  if (!working()) { await api(`/${id}/${path}`, { method: 'POST' }); await refresh(); }
+  while (working() && !job.cancelled) {
+    progress(song()[field] === 'queued' ? `${label}の採譜の順番を待っています…` : `${label}の音を聞き取っています… ${song()[`${field}_progress`] ?? 0}%`);
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  if (!job.cancelled && song()?.[field] !== 'done') throw new Error(`${label}を採譜できませんでした${song()?.[`${field}_error`] ? `（${song()[`${field}_error`]}）` : ''}`);
+}
+
+/** 選んだパートとコードから、MIDI ファイルの中身を作る。やめたときは null。 */
+async function makeMidi(job, song, chosen, { start, end, rate, key }, progress) {
   const options = { bars: bars.list, key: chords.data?.key, start, end, rate, shift: key };
   const harmony = chosen.includes('chords') ? chordNotes(chords.lines, bars.data.beats) : [];
   const parts = [];
   for (const part of chosen) {
+    const about = MIDI_PARTS[part];
+    if (about.field) await transcribePart(job, song.id, about, progress);
+    if (job.cancelled) return null;
     // タブ譜は、表示していない楽器のものは手元にないので、読み直す
-    const notes = part === 'chords' ? harmony : (await api(`/${song.id}/${TAB_KINDS[part].path}`)).notes;
-    parts.push({ ...MIDI_PARTS[part], notes, held: part === 'chords' });
+    parts.push({ ...about, notes: about.field ? (await api(`/${song.id}/${about.path}`)).notes : harmony });
   }
   const file = midiFile({ parts, ...options });
   if (!file) throw new Error('選んだ範囲に、MIDI にできる音がありません');
@@ -2348,7 +2361,7 @@ async function startExport(e) {
   setText('export-error', '');
   const progress = text => { if (exporting === job) setText('export-progress', text); };
   try {
-    const body = await (midi ? makeMidi(song, midi, how) : makeMix(job, song, audible, how, progress));
+    const body = await (midi ? makeMidi(job, song, midi, how, progress) : makeMix(job, song, audible, how, progress));
     if (job.cancelled) return;
     progress(`${midi ? 'MIDI' : format.toUpperCase()} にしています…`);
     const res = await fetch(`/api/export?format=${format}&name=${encodeURIComponent(name)}&title=${encodeURIComponent(song.title)}`,

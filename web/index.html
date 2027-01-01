@@ -68,7 +68,7 @@
         </div>
         <div role="group" aria-label="ステージと書き出し">
           <button id="stage-open" title="ライブ・リハーサル用の全画面表示。大きな文字のコードと歌詞、フットスイッチで曲を送れます">ステージ</button>
-          <button id="export" title="聞いているとおりのミックス（ミュート・音量・パン・速度・キー）を、WAV・MP3・M4A で書き出します。タブ譜とコードは MIDI にもできます">書き出す</button>
+          <button id="export" title="聞いているとおりのミックス（ミュート・音量・パン・速度・キー）を、WAV・MP3・M4A で書き出します。ドラム・ベース・ギター・コードは MIDI にもできます">書き出す</button>
           <button id="print" disabled title="コードと歌詞を1つの譜面にまとめて、印刷するか PDF に保存します">印刷・PDF</button>
         </div>
       </div>
@@ -329,8 +329,9 @@
     </fieldset>
     <fieldset id="export-midi" hidden>
       <legend>MIDI に入れるもの</legend>
-      <label><input type="checkbox" id="export-midi-guitar"> ギターのタブ譜<span id="export-midi-guitar-note"></span></label>
-      <label><input type="checkbox" id="export-midi-bass"> ベースのタブ譜<span id="export-midi-bass-note"></span></label>
+      <label><input type="checkbox" id="export-midi-drums"> ドラム<span id="export-midi-drums-note"></span></label>
+      <label><input type="checkbox" id="export-midi-bass"> ベース<span id="export-midi-bass-note"></span></label>
+      <label><input type="checkbox" id="export-midi-guitar"> ギター<span id="export-midi-guitar-note"></span></label>
       <label><input type="checkbox" id="export-midi-chords"> コード<span id="export-midi-chords-note"></span></label>
     </fieldset>
     <label><input type="checkbox" id="export-tempo"> <span id="export-tempo-text"></span></label>

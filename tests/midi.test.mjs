@@ -50,7 +50,7 @@ function read(file) {
       } else {
         const start = sounding.get(e.pitch);
         assert.ok(start && e.tick > start.tick, '音の長さがある');
-        notes.push({ start: seconds(start.tick), end: seconds(e.tick), pitch: e.pitch, beat: start.tick / ppq });
+        notes.push({ start: seconds(start.tick), end: seconds(e.tick), pitch: e.pitch, beat: start.tick / ppq, velocity: start.velocity, channel: start.channel });
         sounding.delete(e.pitch);
       }
     }
@@ -172,6 +172,16 @@ test('範囲だけを書き出すと、範囲の頭が1小節目の頭になる'
   const inside = read(midiFile({ parts: [part(notes)], bars: barsOf(steady(40)), start: 5, end: 8 }));
   assert.deepEqual(inside.sizes, [[0, 2], [2, 4]]);
   assert.equal(midiFile({ parts: [part(notes)], bars: barsOf(steady(40)), start: 12, end: 14 }), null, '音がない');
+});
+
+test('ドラムは10番のチャンネルに、打った強さで入れ、キーを変えても楽器は変えない', () => {
+  const hits = [{ start: 1, pitch: 36, velocity: 100 }, { start: 1, pitch: 42, velocity: 60 }, { start: 1.05, pitch: 38, velocity: 30 }, { start: 1.1, pitch: 38, velocity: 127 }];
+  const midi = read(midiFile({ parts: [part(hits, { name: 'Drums', program: 0, drums: true }), part([{ start: 1, end: 2, pitch: 40 }], { name: 'Bass' })],
+    bars: barsOf(steady(16)), start: 0, end: 8, rate: 0.5, shift: 2 }));
+  sameNotes(midi.parts[0].notes, [{ start: 2, end: 2.1, pitch: 36 }, { start: 2, end: 2.1, pitch: 42 }, { start: 2.1, end: 2.2, pitch: 38 }, { start: 2.2, end: 2.3, pitch: 38 }]);
+  assert.deepEqual(midi.parts[0].notes.map(n => n.velocity), [100, 60, 30, 127]);
+  assert.ok(midi.parts[0].notes.every(n => n.channel === 9));
+  assert.deepEqual(midi.parts[1].notes.map(n => [n.pitch, n.channel, n.velocity]), [[42, 1, 80]], 'ほかのパートはキーに合わせる');
 });
 
 test('同じ高さの音が重なるときは、弾き直した所で前の音を止める', () => {
