@@ -58,7 +58,7 @@ function read(file) {
     notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
     return { name: String.fromCharCode(...events.find(e => e.type === 3).data), program, notes, end: seconds(end) };
   });
-  return { tempos: tempos.map(t => ({ at: t.tick / ppq, bpm: 60 / t.beat })), sizes, keys, parts };
+  return { tempos: tempos.map(t => ({ at: t.tick / ppq, bpm: 60 / t.beat })), sizes, keys, parts, ends: tracks.map(t => seconds(t.end)) };
 }
 
 /** 小節の一覧。beats を size 拍ずつに分ける。 */
@@ -172,6 +172,48 @@ test('範囲だけを書き出すと、範囲の頭が1小節目の頭になる'
   const inside = read(midiFile({ parts: [part(notes)], bars: barsOf(steady(40)), start: 5, end: 8 }));
   assert.deepEqual(inside.sizes, [[0, 2], [2, 4]]);
   assert.equal(midiFile({ parts: [part(notes)], bars: barsOf(steady(40)), start: 12, end: 14 }), null, '音がない');
+  // 小節を2倍に分けると、曲の終わりより後ろに小節ができることがある。その小節の区間は、終わりが頭より前になる
+  for (const end of [5, 4.9]) assert.equal(midiFile({ parts: [part([{ start: 2, end: 6, pitch: 60 }], { held: true })], bars: barsOf(steady(40)), start: 5, end, duration: end }), null, '長さのない範囲');
+});
+
+test('曲の終わりの直前の拍も、最後の小節に数える', () => {
+  const play = (beats, end, duration = end) => read(midiFile({ parts: [part([{ start: 0, end: 1, pitch: 60 }])], bars: barsOf(beats), start: 0, end, duration }));
+  assert.deepEqual(play(steady(8), 3.55).sizes, [[0, 4]], '最後の拍の50ミリ秒あとで曲が終わる');
+  near(play(steady(8), 3.55).parts[0].end, 3.55);
+  assert.deepEqual(play(steady(9), 4.03).sizes, [[0, 4]], '小節の頭で曲が終わるときは、1拍だけの小節を足さない');
+  const lone = [...steady(7), 10]; // 拍を検出できていない所のあとに、終わりの直前の拍が1つだけある
+  assert.deepEqual(play(lone, 10.03).sizes, [[0, 4], [4, 3], [7, 1], [8, 4]], 'そのときも、1拍だけの小節を足さない');
+  assert.deepEqual(play(steady(16), 3.55, 8).sizes, [[0, 4], [4, 3]], '曲の途中で終わる区間では、少し早い拍を次の区間のものとみなす');
+});
+
+test('曲の終わりの直前に始まる音も入れる', () => {
+  const hits = [{ start: 1, pitch: 36 }, { start: 7.97, pitch: 38 }, { start: 8.01, pitch: 42 }], notes = [{ start: 7.95, end: 8.4, pitch: 50 }];
+  const play = (start, end, duration) => {
+    const file = midiFile({ parts: [part(hits, { name: 'Drums', drums: true }), part(notes), part(notes, { name: 'Chords', held: true })],
+      bars: barsOf(steady(32)), start, end, duration });
+    return file ? read(file).parts.map(p => p.notes) : [];
+  };
+  const whole = play(0, 8, 8);
+  sameNotes(whole[0], [{ start: 1, end: 1.1, pitch: 36 }, { start: 7.97, end: 8, pitch: 38 }]);
+  for (const track of whole.slice(1)) sameNotes(track, [{ start: 7.95, end: 8, pitch: 50 }]);
+  sameNotes(play(4, 8, 8)[0], [{ start: 3.97, end: 4, pitch: 38 }]); // 曲の終わりまでの区間
+  sameNotes(play(4, 8.01, 8.0104)[0], [{ start: 3.97, end: 4.0104, pitch: 38 }, { start: 4.01, end: 4.0104, pitch: 42 }]); // 保存した区間の終わりは、ミリ秒に丸めてある
+  assert.deepEqual(play(4, 8, 8.04), [], '曲の終わりの直前の小節線で終わる区間では、次の区間の音とみなす');
+  assert.equal(play(0, 8, 16).length, 1, '曲の途中で終わる区間では、次の区間の音とみなす');
+});
+
+test('拍のない所だけを書き出しても、範囲の終わりより後ろに何も書かない', () => {
+  const play = (bars, start, end) => {
+    const midi = read(midiFile({ parts: [part([{ start: start + 0.5, end: start + 1, pitch: 60 }])], bars, start, end, duration: 40 }));
+    sameNotes(midi.parts[0].notes, [{ start: 0.5, end: 1, pitch: 60 }]);
+    for (const at of midi.ends) near(at, end - start, 'どのトラックも範囲の終わりまで');
+    assert.ok(midi.tempos.every(({ bpm }) => bpm > 100 && bpm < 140));
+    return midi;
+  };
+  play(barsOf(steady(16, 0.5, 3.2)), 0, 2);  // 最初の拍より前
+  const hole = barsOf([...steady(8), ...steady(8, 0.5, 30)]);
+  play(hole, 2, 10);  // 途中から拍がない
+  play(hole, 10, 15); // 拍を検出できていない所の中
 });
 
 test('ドラムは10番のチャンネルに、打った強さで入れ、キーを変えても楽器は変えない', () => {
