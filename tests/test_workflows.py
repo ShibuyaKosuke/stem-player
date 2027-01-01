@@ -115,6 +115,17 @@ esac
             with self.subTest(before=before):
                 self.assertEqual(self.check(again, runs, BEFORE=before) == 0, passed)
 
+    @unittest.skipUnless(shutil.which("jq"), "jq がないため")
+    def test_waits_only_for_the_merged_pull_request(self):
+        """関係のない PR の実行が長引いても、main と「リリース」が待たされない。"""
+        commit = subprocess.run(["git", "cat-file", "-p", "HEAD"], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+        merged = re.search(r"^parent (\w+)$", commit, re.M).group(1)
+        again = '[ -e "$TMP_DIR/again" ] && echo https://example.com/zip; touch "$TMP_DIR/again"'
+        for event, sha, passed in (("pull_request", merged, True), ("pull_request", "0" * 40, False), ("push", "0" * 40, True)):
+            with self.subTest(event=event, sha=sha):
+                run = f'{{"status":"queued","run_number":1,"event":"{event}","head_sha":"{sha}"}}'
+                self.assertEqual(self.check(again, f"""echo '{{"workflow_runs":[{run}]}}' | jq "$4" """) == 0, passed)
+
 
 class WorkflowsTest(unittest.TestCase):
     def test_models_before_merge(self):
