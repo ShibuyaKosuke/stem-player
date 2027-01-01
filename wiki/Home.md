@@ -19,6 +19,7 @@
 | 💾 **書き出し** | 聞いているとおりに混ぜた音（ギター抜きなど）を、WAV・MP3・M4A で保存します |
 | 🗂 **曲の整理** | 検索・並べ替え、曲名とアーティスト名の変更、セットリスト |
 | ☁️ **他のパソコンと共有** | ライブラリを iCloud Drive・Dropbox などの同期フォルダに置き、Mac・Windows の間で同じ曲を使えます |
+| 📱 **iPhone・iPad で使う** | 分けた曲を、有料のアプリ「SK Stem Player」に送って再生できます。曲の送り方とできることは、紹介ページの [iPhone・iPad で使う](https://shibuyakosuke.github.io/stem-player/#mobile) にあります |
 
 ## ページ
 
