@@ -18,6 +18,11 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが通っていない
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
+import language  # noqa: E402
+
+if __name__ == "__main__" and "--serve" not in sys.argv:
+    language.match_macos()  # 起動し直すことがあるので、ほかの用意より先に
+
 import paper  # noqa: E402
 import updates  # noqa: E402
 from separator import EXPORT_FORMATS, TABS, ChangedElsewhere, Library, encode, usable_models  # noqa: E402
@@ -31,6 +36,7 @@ WEB = Path(__file__).parent / "web"
 DISCARDS = {"transcribe": "lyrics", "reset-lyrics": "lyrics", "tab": "tab", "reset-tab": "tab",
             "bass-tab": "bass_tab", "reset-bass-tab": "bass_tab"}
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+         "/i18n.js": ("i18n.js", "text/javascript"),
          "/bars.js": ("bars.js", "text/javascript"),
          "/chords.js": ("chords.js", "text/javascript"),
          "/sheet.js": ("sheet.js", "text/javascript"),
@@ -76,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in PAGES:
             name, mime = PAGES[path]
             return self.send_body((WEB / name).read_bytes(), mime)
+        if path == "/language.js":
+            return self.send_body(language.script().encode(), "text/javascript")
         if path == "/api/songs":
             return self.reply(library.list())
         parts = path.strip("/").split("/")
@@ -90,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/library":
             return self.reply({"unavailable": library.unavailable})
         if path == "/api/settings":
-            return self.reply({**library.settings(), "can_choose": window is not None})
+            return self.reply({**library.settings(), "can_choose": window is not None, "language": language.choice()})
         if len(parts) == 5 and parts[:2] == ["api", "songs"] and parts[3] == "stems":
             file = library.stem_path(parts[2], parts[4])
             if file and file.exists():
@@ -213,6 +221,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error": str(e)}, 400)
             except OSError as e:
                 return self.reply({"error": f"フォルダを使えませんでした: {e}"}, 400)
+        if url.path == "/api/settings/language":  # 画面は、このあと自分で読み込み直す
+            try:
+                language.choose(self.read_json()["language"])
+            except (KeyError, TypeError, ValueError) as e:
+                return self.reply({"error": str(e)}, 400)
+            except OSError:
+                return self.reply({"error": "設定を保存できませんでした"}, 400)
+            if menu:
+                menu.rebuild()
+            return self.reply({"ok": True})
         if url.path == "/api/settings/choose":
             return self.reply({"path": choose_folder()})
         if len(parts) == 4 and parts[:2] == ["api", "songs"]:

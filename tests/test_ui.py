@@ -28,6 +28,7 @@ separator.LIBRARY = _empty
 os.environ.setdefault("STEM_PLAYER_SETTINGS", str(_empty / "settings.json"))
 import app  # noqa: E402
 import fixture  # noqa: E402
+import language  # noqa: E402
 import winmenu  # noqa: E402
 import jscoverage  # noqa: E402
 
@@ -82,6 +83,9 @@ class UiTest(unittest.TestCase):
         self.latest.start()
         self.addCleanup(self.latest.stop)
         separator.settings_path().unlink(missing_ok=True)
+        system = mock.patch.object(language, "system", lambda: "ja")  # 動かすパソコンの言葉によらない
+        system.start()
+        self.addCleanup(system.stop)
         self.page = self.browser.new_page(viewport={"width": 1280, "height": 820}, accept_downloads=True)
         self.page.set_default_timeout(15000)
         self.errors = []
@@ -128,6 +132,114 @@ class UiTest(unittest.TestCase):
         self.page.fill("#name-first", name)
         self.page.click("#name-form .primary")
         self.page.wait_for_selector("#name-dialog[open]", state="detached")
+
+    # ---- 言葉 ----
+    def japanese(self):
+        """画面に残っている日本語（文字と、title などの説明）。言葉の選択肢と、曲の名前・歌詞などの中身は除く。"""
+        return self.js("""() => {
+          const japanese = /[\\u3000-\\u30ff\\u4e00-\\u9fff\\uff00-\\uffef]/, found = [];
+          const keep = e => e.closest('script, style, #settings-language') || e.textContent === 'Language / 言語';
+          const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          while (texts.nextNode()) if (!keep(texts.currentNode.parentElement)) found.push(texts.currentNode.data.trim());
+          for (const e of document.querySelectorAll('[title], [aria-label], [placeholder]')) {
+            if (!keep(e)) found.push(...['title', 'aria-label', 'placeholder'].map(name => e.getAttribute(name) ?? ''));
+          }
+          return [...new Set(found)].filter(text => japanese.test(text));
+        }""")
+
+    def choose_language(self, value, title):
+        """設定で言葉を選ぶ。画面が読み込み直されるまで待つ。"""
+        self.js("window.before = true")
+        self.page.click("#settings")
+        self.page.select_option("#settings-language", value)
+        self.page.wait_for_function(f"!window.before && typeof player !== 'undefined' && player.tracks.length && $('sort').options[0].text === '{title}'")
+
+    def test_english(self):
+        for song_id, title, artist in fixture.SONGS:  # 曲の名前などは英語にして、画面の言葉だけを見る
+            meta = self.song_file("meta.json", song_id)
+            meta.update(title=f"Song {song_id[-1]}", artist=artist and "Band")
+            if song_id == "song00000003":
+                meta.update(status="error", error="分割に失敗しました: 音声として読み込めませんでした。対応形式のファイルか確認してください")
+            (separator.LIBRARY / song_id / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            (separator.LIBRARY / song_id / "lyrics.json").write_text(json.dumps(
+                {"language": "en", "lines": [{"start": 1, "end": 3, "text": "first line"}, {"start": 4, "end": 6, "text": "second line"}]}))
+        (separator.LIBRARY / "setlists.json").write_text('[{"id": "live", "name": "Gig", "songs": ["song00000001"]}]')
+        app.library.rescan(force=True)
+        files = lambda: {str(p.relative_to(separator.LIBRARY)): p.read_bytes() for p in separator.LIBRARY.rglob("*.json")
+                         if p.name != "mixer.json"}  # 途中でキーを変えるので、別に見る
+        self.page.reload()
+        self.open_song()
+        self.assertEqual((self.text("#add"), self.js("document.documentElement.lang")), ("曲を追加…", "ja"))
+        before = files()
+        with mock.patch.object(app, "menu") as menu:
+            self.choose_language("en", "Newest first")
+            menu.rebuild.assert_called_once_with()  # メニューバーも作り直す
+        self.assertEqual(separator.load_settings()["language"], "en")
+        self.assertEqual(self.js("currentSong().id"), SONG, "開いていた曲を開き直す")
+        self.page.wait_for_function("lyrics.data && sections.list && tab.data && chords.lines.length")
+        self.assertEqual((self.text("#add"), self.text("#play"), self.text("[data-stem=vocals] strong")), ("Add songs…", "Play", "Vocals"))
+        self.assertEqual(self.text("#song-key"), "Key: C major (estimated)")
+        self.assertEqual(self.js("document.documentElement.lang"), "en")
+        self.assertEqual(self.japanese(), [])
+        # いろいろな画面を開いて、日本語が残っていないか
+        self.js("player.setLoop({ start: 2, end: 6, on: true }); showLoop(); showSections(); changeKey(1)")
+        for name, code in {"書き出し": "openExport()", "MIDI": "$('export-dialog').close(); openExport(); document.querySelector('[value=mid]').click()",
+                           "印刷": "openPrint()", "区間": "openSections()", "区間の保存": "addSection()", "セットリスト": "openSongSetlists(currentSong())",
+                           "名前": "renameSong(currentSong())", "コード": "openChordEdit()", "キー": "openKeyEdit()", "歌詞": "openLyrics()",
+                           "歌詞の手直し": "editLyrics()", "貼り付け": "openPaste(); applyPaste()", "ステージ": "openStage(); showStage()",
+                           "タブ譜の手直し": "closeStage(); stopEditingLyrics(); startTabEdit()", "ベース": "stopTabEdit(); chooseTab('bass')",
+                           "最高音質": "$('model').append(new Option('', BEST)); $('model').value = BEST; $('model').onchange()",
+                           "曲のメニュー": "openSongMenu(currentSong(), 9, 9)"}.items():
+            with self.subTest(name):
+                self.js(f"document.querySelectorAll('dialog[open]').forEach(d => d.close()); {code}; 0")
+                self.page.wait_for_timeout(100)
+                self.assertEqual(self.japanese(), [])
+        self.js("closeSongMenu()")
+        self.assertEqual(self.js("menuState().items.play.title"), "Play")
+        # 保存されている日本語のエラーと、サーバーが断った理由も英語で出す。保存されている内容は変えない
+        self.page.click("[data-song=song00000003]")
+        self.page.wait_for_function("document.querySelector('#message').textContent.startsWith('Splitting failed: Couldn’t read this as audio.')")
+        self.js("changeLibrary('relative/folder')")
+        self.page.wait_for_function("document.querySelector('#settings-error').textContent.startsWith('Enter a full folder path')")
+        self.open_song()
+        self.assertEqual(before, files(), "言葉を変えても、保存されている曲のデータは変わらない")
+        self.choose_language("auto", "追加が新しい順")
+        self.assertEqual(self.text("#song-key"), "キー: C → D♭ メジャー（推定）", "英語の画面で変えたキーを引き継ぐ")
+        self.assertEqual(before, files())
+
+    def test_language_while_busy(self):
+        self.open_song()
+        self.page.click("#settings")
+        self.js("adding = 1")  # 曲を追加している途中で読み込み直すと、残りが追加されない
+        self.page.select_option("#settings-language", "en")
+        self.page.wait_for_function("document.querySelector('#settings-error').textContent.includes('終わってから')")
+        self.assertEqual(self.page.input_value("#settings-language"), "auto")
+        self.assertNotIn("language", separator.load_settings())
+        # 言語を保存できなければ、直している途中のタブ譜も残る
+        self.js("adding = 0; $('settings-dialog').close(); startTabEdit(); changeTab(draft => ({ draft: draft.slice(1), selected: null }))")
+        draft = self.js("tab.editing.draft.length")
+        self.page.click("#settings")
+        with mock.patch.object(app.language, "choose", side_effect=OSError):
+            self.page.select_option("#settings-language", "en")
+            self.page.wait_for_function("document.querySelector('#settings-error').textContent.includes('設定を保存できませんでした')")
+        self.assertIn("保存せずにやめますか", self.dialogs[-1])
+        self.assertEqual(self.js("[tab.editing.draft.length, tabChanged(), $('settings-language').disabled]"), [draft, True, False])
+
+    def test_language_keeps_mixer(self):
+        self.open_song()
+        # 変えた直後の音量を保存してから読み込み直す。保存を待つ間は、選び直せない
+        self.js("changeKey(2); window.before = true; changeLanguage('en'); 0")
+        self.assertTrue(self.js("$('settings-language').disabled"))
+        self.page.wait_for_function("!window.before && typeof player !== 'undefined' && player.tracks.length && player.key === 2")
+        self.assertEqual(self.text("#play"), "Play")
+
+    def test_language_waits_for_folder(self):
+        self.js("""window.finish = null; addDropped({ files: [], items: [{ webkitGetAsEntry: () => (
+            { name: 'アルバム', isDirectory: true, createReader: () => ({ readEntries: done => { window.finish = () => done([]); } }) }) }] }); 0""")
+        self.page.wait_for_function("window.finish !== null")
+        self.assertEqual(self.js("[adding, notice]"), [1, ""])
+        self.js("finish()")
+        self.page.wait_for_function("!adding")
 
     # ---- 曲の一覧と再生 ----
     def test_open_and_play(self):

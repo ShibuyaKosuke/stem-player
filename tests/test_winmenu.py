@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import language  # noqa: E402
 import winmenu  # noqa: E402
 
 
@@ -43,6 +44,19 @@ class KeysTest(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "win32", "WinForms は Windows だけ")
 class WinFormsTest(unittest.TestCase):
+    def test_english(self):
+        with mock.patch.object(language, "current", lambda: "en"):
+            strip = winmenu.build()
+            self.assertEqual([item.Text for item in strip.Items], ["&File", "&Edit", "&Song", "&Playback", "&View", "&Help"])
+            add = strip.Items[0].DropDownItems[0]
+            self.assertEqual((add.Text, str(add.Tag), add.ShortcutKeyDisplayString), ("&Add Songs…", "add", "Ctrl+O"))
+            winmenu.update({"items": {"section": {"can": True}}, "sections": [{"name": "保存"}]})
+            sections = next(item for item in strip.Items[3].DropDownItems if item.Text == "Saved Sections")
+            winmenu._fill_sections(winmenu._forms(), sections)
+            saved = sections.DropDownItems[0]
+            self.assertEqual((saved.Text, saved.AccessibleName), ("保存", "保存"), "利用者が付けた名前は、そのまま出す")
+
+    @mock.patch.object(language, "current", lambda: "ja")
     def test_build(self):
         strip = winmenu.build()
         titles = [item.Text for item in strip.Items]

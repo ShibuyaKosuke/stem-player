@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width">
 <title>Stem Player</title>
 <link rel="stylesheet" href="style.css">
+<script src="language.js"></script>
 </head>
 <body>
 <aside>
@@ -151,7 +152,7 @@
       <span class="group">
         <button id="loop" aria-pressed="false" title="区間リピート（L）。目盛りをドラッグして区間を選べます">リピート</button>
         <button id="loop-count" aria-pressed="false" title="毎回カウント（Shift+C）。リピートの頭に入る前に、くり返すたびに1小節ぶん数えます">毎回カウント</button>
-        <span id="loop-range" hidden><input id="loop-from" type="number" aria-label="リピートの最初の小節"> 〜 <input id="loop-to" type="number" aria-label="リピートの最後の小節"> 小節</span>
+        <span id="loop-range" data-words="リピート" hidden><input id="loop-from" type="number" aria-label="リピートの最初の小節"> 〜 <input id="loop-to" type="number" aria-label="リピートの最後の小節"> 小節</span>
         <select id="section" aria-label="保存した区間" title="名前を付けて保存した区間（1〜9 キーでも呼び出せます）"></select>
       </span>
       <span class="group">
@@ -211,7 +212,7 @@
   <form id="chord-form">
     <h2 id="chord-dialog-title">コードを直す</h2>
     <p id="chord-where"></p>
-    <label>コード <input id="chord-name" type="text" autocomplete="off" spellcheck="false" placeholder="例: F♯m7♭5、C/E、N.C."></label>
+    <label data-words="コード名">コード <input id="chord-name" type="text" autocomplete="off" spellcheck="false" placeholder="例: F♯m7♭5、C/E、N.C."></label>
     <label>範囲 <select id="chord-range">
       <option value="part">この小節の中で続く間</option>
       <option value="all">同じコードが続く間すべて</option>
@@ -398,6 +399,15 @@
       <div><button id="share-open" type="button">スマホ・タブレットに送る…</button> <button id="share-about" type="button">アプリについて</button></div>
     </div>
     <div class="update">
+      <h2>言語 / Language</h2>
+      <select id="settings-language" aria-label="言語 / Language">
+        <option value="auto">パソコンの言語に合わせる</option>
+        <option value="ja">日本語</option>
+        <option value="en">English</option>
+      </select>
+      <p class="hint" id="settings-language-note"></p>
+    </div>
+    <div class="update">
       <h2>アプリの更新</h2>
       <label class="move"><input id="settings-update" type="checkbox"> 新しい版が出たら知らせる</label>
       <p class="hint">1日1回、GitHub で最新の版だけを確かめます。曲や使い方の情報は送りません。<span id="settings-version"></span></p>
@@ -416,6 +426,7 @@
 </dialog>
 <div id="drop" hidden>曲やフォルダをここにドロップして追加</div>
 <div id="print-sheet" aria-hidden="true"></div>
+<script src="i18n.js"></script>
 <script src="bars.js"></script>
 <script src="chords.js"></script>
 <script src="sheet.js"></script>

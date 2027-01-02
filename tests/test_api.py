@@ -102,7 +102,7 @@ class ApiTest(unittest.TestCase):
         names |= set(re.findall(r"addModule\('([\w.]+\.js)'\)", page))
         self.assertGreaterEqual(len(names), 4)
         for name in names:
-            self.assertIn(f"/{name}", app.PAGES, f"{name} を配っていません")
+            self.assertEqual(self.get(f"/{name}")[0], 200, f"{name} を配っていません")
         worker = (app.WEB / "render.js").read_text(encoding="utf-8")
         for name in re.findall(r"importScripts\('([\w.]+\.js)'\)", worker):
             self.assertIn(f"/{name}", app.PAGES)

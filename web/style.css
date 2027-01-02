@@ -1,8 +1,10 @@
 :root { color-scheme: dark; --bg:#16191d; --panel:#1e2227; --line:#31373e; --text:#e8eaec; --dim:#9aa3ad; --accent:#f2b84b; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html[lang=en]:not(.ready) body > * { visibility:hidden; } /* 英語に置き換えるまで、日本語を見せない（i18n.js） */
 body { margin:0; height:100vh; display:grid; grid-template-columns:260px minmax(0,1fr); background:var(--bg); color:var(--text);
   font:13px/1.5 -apple-system,"Hiragino Sans",sans-serif; user-select:none; -webkit-user-select:none; overflow:hidden; }
+html[lang=en] body { font-family:-apple-system,"Segoe UI","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif; } /* 曲名や歌詞の日本語が、Windows で中国語の字形にならないようにする */
 button,select { font:inherit; color:inherit; background:#2a3037; border:1px solid var(--line); border-radius:6px; padding:5px 11px; }
 button:hover { background:#353c45; }
 button.primary { background:var(--accent); border-color:var(--accent); color:#221a08; font-weight:600; }
