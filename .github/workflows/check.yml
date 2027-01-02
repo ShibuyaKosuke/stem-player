@@ -1,0 +1,12 @@
+name: 一時的な確認
+on: { push: { branches: [english-ui-mac-check] } }
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: ./make_app.sh
+      - run: bash check.sh
