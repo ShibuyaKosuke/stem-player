@@ -15,13 +15,15 @@ from separator import load_settings, save_settings
 CHOICES = ("auto", "ja", "en")
 
 
-@lru_cache(maxsize=1)  # Mac では、macmenu.prepare が言葉を決めたあとに調べると、決めたほうが返る
+OS_LANGUAGE = "STEM_PLAYER_OS_LANGUAGE"  # match_macos が起動し直す前に調べた、OS の言葉
+
+
+@lru_cache(maxsize=1)
 def system():
     """OS の言葉。"ja" か "en"。"""
     try:
         if sys.platform == "darwin":
-            from Foundation import NSLocale
-            name = str(NSLocale.preferredLanguages()[0])
+            name = os.environ.get(OS_LANGUAGE) or _preferred()
         elif sys.platform == "win32":
             import ctypes
             name = "ja" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x11 else "en"  # LANG_JAPANESE
@@ -30,6 +32,28 @@ def system():
     except Exception:
         return "ja"  # 調べられなければ、もとの言葉
     return "ja" if name.lower().startswith("ja") else "en"
+
+
+def _preferred():
+    """macOS で、いちばん優先する言葉（"ja-JP" など）。"""
+    from Foundation import NSLocale
+    return str(NSLocale.preferredLanguages()[0])
+
+
+def match_macos():
+    """Mac で、macOS が出す言葉（ファイルを選ぶ画面など）を、画面の言葉にそろえる。
+
+    macOS が言葉を決めるのはプロセスの最初の1回だけなので、違うときは、言葉を引数で渡して起動し直す。起動のいちばん初めに呼ぶ。
+    """
+    if sys.platform != "darwin" or OS_LANGUAGE in os.environ:
+        return
+    try:
+        preferred = _preferred()
+        if preferred.split("-")[0] != current():
+            os.environ[OS_LANGUAGE] = preferred
+            os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:], "-AppleLanguages", f"({current()})"])
+    except Exception as e:
+        print(f"AppleLanguages: {e}", file=sys.stderr)
 
 
 def choice():

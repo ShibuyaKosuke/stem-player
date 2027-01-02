@@ -119,11 +119,42 @@ class ChoiceTest(unittest.TestCase):
         language.system.cache_clear()
 
 
+class MatchMacTest(unittest.TestCase):
+    """macOS が出す言葉を画面にそろえるために、起動し直すか。"""
+    def started(self, preferred, choice):
+        language.system.cache_clear()
+        self.addCleanup(language.system.cache_clear)
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(language, "_preferred", lambda: preferred), \
+                mock.patch.object(language, "load_settings", lambda: {"language": choice}), \
+                mock.patch.dict(os.environ), mock.patch.object(os, "execv") as execv:
+            os.environ.pop(language.OS_LANGUAGE, None)
+            language.match_macos()
+            if not execv.called:
+                return None
+            language.match_macos()  # 起動し直したあと
+            execv.assert_called_once()
+            language.system.cache_clear()
+            self.assertEqual(language.system(), "ja" if preferred.startswith("ja") else "en", "OS の言葉は、起動し直しても変わらない")
+            program, args = execv.call_args[0]
+            self.assertEqual([program, *sys.orig_argv[1:]], args[:-2])
+            return args[-2:]
+
+    def test_starts_again_only_when_different(self):
+        self.assertIsNone(self.started("ja-JP", "auto"))
+        self.assertIsNone(self.started("en-US", "auto"))
+        self.assertIsNone(self.started("ja-JP", "ja"))
+        self.assertEqual(self.started("ja-JP", "en"), ["-AppleLanguages", "(en)"])
+        self.assertEqual(self.started("en-US", "ja"), ["-AppleLanguages", "(ja)"])
+        self.assertEqual(self.started("fr-FR", "auto"), ["-AppleLanguages", "(en)"], "2番目が日本語だと、macOS の画面だけ日本語になる")
+
+
 # ウィンドウは出さずに、Mac のメニューバーと、macOS が出す言葉（ファイルを選ぶ画面のボタン）を調べる
 MAC = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
-import language, macmenu, AppKit
+import language
+language.match_macos()
+import macmenu, AppKit
 app = AppKit.NSApplication.sharedApplication()
 macmenu.prepare()
 def titles():
@@ -141,13 +172,11 @@ class MacTest(unittest.TestCase):
     def test_menu_and_system_words(self):
         english = [["Stem Player", "File", "Edit", "Song", "Playback", "View", "Window", "Help"], ["Play", "Back to Start"]]
         japanese = [["Stem Player", "ファイル", "編集", "曲", "再生", "表示", "ウインドウ", "ヘルプ"], ["再生", "先頭に戻る"]]
-        # 最後は「パソコンの言語に合わせる」で、macOS の優先する言語がフランス語、日本語の順のとき。画面も macOS の言葉も英語
-        for lang, first, panel, second, *args in (("en", english, "Open", japanese), ("ja", japanese, "開く", english),
-                                                  ("auto", english, "Open", japanese, "-AppleLanguages", "(fr,ja)")):
+        for lang, first, panel, second in (("en", english, "Open", japanese), ("ja", japanese, "開く", english)):
             with self.subTest(lang), tempfile.TemporaryDirectory() as tmp:
                 settings = Path(tmp) / "settings.json"
                 settings.write_text(json.dumps({"language": lang}), encoding="utf-8")
-                result = subprocess.run([sys.executable, "-c", MAC, str(ROOT), *args], capture_output=True, text=True, timeout=120,
+                result = subprocess.run([sys.executable, "-c", MAC, str(ROOT)], capture_output=True, text=True, timeout=120,
                                         env={**os.environ, "STEM_PLAYER_SETTINGS": str(settings)})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout.splitlines()[-1]), [first, panel, second])

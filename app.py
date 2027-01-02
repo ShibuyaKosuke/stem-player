@@ -19,6 +19,10 @@ if sys.platform == "darwin":  # Finderから起動するとHomebrewのパスが�
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
 import language  # noqa: E402
+
+if __name__ == "__main__" and "--serve" not in sys.argv:
+    language.match_macos()  # 起動し直すことがあるので、ほかの用意より先に
+
 import paper  # noqa: E402
 import updates  # noqa: E402
 from separator import EXPORT_FORMATS, TABS, ChangedElsewhere, Library, encode, usable_models  # noqa: E402

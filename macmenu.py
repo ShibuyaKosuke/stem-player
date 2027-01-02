@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import AppKit
 from AppKit import NSMenu, NSMenuItem
-from Foundation import NSArgumentDomain, NSBundle, NSObject, NSUserDefaults
+from Foundation import NSBundle, NSObject, NSUserDefaults
 from PyObjCTools import AppHelper
 
 import language
@@ -242,12 +242,8 @@ def prepare():
     """ウィンドウを作る前に呼ぶ。メニューバーの名前を Python ではなく Stem Player にし、自動で足される項目を減らす。
 
     macOS が出す言葉（「取り消す」やファイルを選ぶ画面など）は、Python の隣に ja.lproj と en.lproj があると、そのどちらかになる
-    （make_app.sh と packaging/build_app.sh が作る）。画面の言葉にそろえる。起動している間は変わらない。
+    （make_app.sh と packaging/build_app.sh が作る）。画面の言葉には、起動したときに language.match_macos がそろえる。
     """
-    language.system()  # 下で変える前に調べておく
-    defaults = NSUserDefaults.standardUserDefaults()
-    given = dict(defaults.volatileDomainForName_(NSArgumentDomain) or {})  # この起動の間だけ。利用者の設定には書かない
-    defaults.setVolatileDomain_forName_({**given, "AppleLanguages": [language.current()]}, NSArgumentDomain)
     NSBundle.mainBundle().infoDictionary()["CFBundleName"] = "Stem Player"
     NSUserDefaults.standardUserDefaults().registerDefaults_({
         "NSDisabledDictationMenuItem": True, "NSDisabledCharacterPaletteMenuItem": True})
