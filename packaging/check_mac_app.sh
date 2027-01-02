@@ -31,6 +31,10 @@ echo "::group::ONNX Runtime が利用情報を送らない設定になってい�
 clean "$PY" -B tests/test_telemetry.py -v
 echo "::endgroup::"
 
+echo "::group::メニューと、macOS が出すファイルを選ぶ画面が、選んだ言葉になるか"
+clean "$PY" -B tests/test_mac_language.py -v
+echo "::endgroup::"
+
 echo "::group::起動して、画面と API が返ってくるか"
 STEM_PLAYER_LIBRARY="$TMP/library" STEM_PLAYER_SETTINGS="$TMP/settings.json" \
   "$APP/Contents/MacOS/Stem Player" --serve > "$TMP/serve.log" 2>&1 &
