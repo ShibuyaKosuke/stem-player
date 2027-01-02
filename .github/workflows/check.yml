@@ -9,4 +9,5 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       - run: ./make_app.sh
+        env: { UV_PYTHON_PREFERENCE: only-managed }
       - run: bash check.sh
