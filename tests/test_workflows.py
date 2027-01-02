@@ -74,7 +74,7 @@ class ModelsKeyTest(unittest.TestCase):
 class ModelsPassedTest(unittest.TestCase):
     """「リリース」が、合格の記録があるときだけ先へ進むか。gh と sleep は偽物に置き換える。"""
 
-    def check(self, artifacts, runs="echo 0"):
+    def check(self, artifacts, runs="echo 0", **extra):
         with tempfile.TemporaryDirectory() as tmp:
             gh = f"""#!/bin/sh
 case "$2" in
@@ -85,7 +85,7 @@ esac
             for name, code in (("gh", gh), ("sleep", "#!/bin/sh\n")):
                 (Path(tmp) / name).write_text(code, encoding="utf-8")
                 (Path(tmp) / name).chmod(0o755)
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_REPOSITORY": "a/b", "TMP_DIR": tmp}
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_REPOSITORY": "a/b", "TMP_DIR": tmp, **extra}
             env.pop("GITHUB_STEP_SUMMARY", None)
             return subprocess.run(["bash", str(ROOT / ".github/scripts/models_passed.sh")], env=env, timeout=60,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
@@ -105,18 +105,38 @@ esac
         again = '[ -e "$TMP_DIR/again" ] && echo https://example.com/zip; touch "$TMP_DIR/again"'
         self.assertEqual(self.check(again, "echo 1"), 0)
 
+    @unittest.skipUnless(shutil.which("jq"), "jq がないため")
+    def test_waits_only_for_earlier_runs(self):
+        """PR（BEFORE=0）では、ほかの実行を待たない。main では、自分より前に始まったものだけを待つ。"""
+        runs = """echo '{"workflow_runs":[{"status":"in_progress","run_number":8},{"status":"in_progress","run_number":7}]}' | jq "$4" """
+        # 待っていれば、2回目で記録が見つかって合格になる
+        again = '[ -e "$TMP_DIR/again" ] && echo https://example.com/zip; touch "$TMP_DIR/again"'
+        for before, passed in (("0", False), ("7", False), ("8", True), ("", True)):
+            with self.subTest(before=before):
+                self.assertEqual(self.check(again, runs, BEFORE=before) == 0, passed)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq がないため")
+    def test_waits_only_for_the_merged_pull_request(self):
+        """関係のない PR の実行が長引いても、main と「リリース」が待たされない。"""
+        commit = subprocess.run(["git", "cat-file", "-p", "HEAD"], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+        merged = re.search(r"^parent (\w+)$", commit, re.M).group(1)
+        again = '[ -e "$TMP_DIR/again" ] && echo https://example.com/zip; touch "$TMP_DIR/again"'
+        for event, sha, passed in (("pull_request", merged, True), ("pull_request", "0" * 40, False), ("push", "0" * 40, True)):
+            with self.subTest(event=event, sha=sha):
+                run = f'{{"status":"queued","run_number":1,"event":"{event}","head_sha":"{sha}"}}'
+                self.assertEqual(self.check(again, f"""echo '{{"workflow_runs":[{run}]}}' | jq "$4" """) == 0, passed)
+
 
 class WorkflowsTest(unittest.TestCase):
-    def test_models_only_on_main(self):
-        """モデルの通し実行を、main に入ったときのほかで動かさない。「リリース」は、その合格を公開の条件にする。"""
+    def test_models_before_merge(self):
+        """モデルの通し実行を、マージの前（PR）と main で動かし、ほかではくり返さない。「リリース」は、その合格を公開の条件にする。"""
         for file in (ROOT / ".github" / "workflows").glob("*.yml"):
             runs = re.search(r"smoke_models|check_models|check_mac_app\.sh .* models", file.read_text(encoding="utf-8"))
             self.assertEqual(bool(runs), file.name == "models.yml", file.name)
-        file_text = (ROOT / ".github/workflows/models.yml").read_text(encoding="utf-8")
-        triggers = file_text.split("\non:\n")[1].split("\npermissions:")[0]
+        text = (ROOT / ".github/workflows/models.yml").read_text(encoding="utf-8")
+        triggers = text.split("\non:\n")[1].split("\npermissions:")[0]
         self.assertIn("branches: [main]", triggers)
-        self.assertNotIn("pull_request", triggers)
-        self.assertIn("if: github.ref == 'refs/heads/main'", file_text)
+        self.assertIn("pull_request:\n", triggers)
         publish = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8").split("\n  publish:\n")[1]
         self.assertRegex(publish, r"needs: \[.*\bmodels\b.*\]")
 

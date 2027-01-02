@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from jscoverage import code_lines  # noqa: E402
 
 MARKER = "<!-- stem-player-coverage -->"
-# 子プロセスで動くので数に入らないファイル（「実機で動作確認」で本物のモデルを使って確かめている）
+# 子プロセスで動くので数に入らないファイル（「モデルの通し実行」で本物のモデルを使って確かめている）
 SUBPROCESS = {"beats.py", "lyrics.py"}
 
 
@@ -119,7 +119,7 @@ def report(result, changed=(), base=None):
     changed, base = set(changed), base or {}
     lines = [MARKER, "## テストのカバー率", ""]
     lines += table("Python", result["python"], changed, base.get("python"),
-                   "※ 子プロセスで動くファイルは数に入りません。「実機で動作確認」で、本物のモデルを使って確かめています。")
+                   "※ 子プロセスで動くファイルは数に入りません。「モデルの通し実行」で、本物のモデルを使って確かめています。")
     lines += table("JavaScript", result["javascript"], changed, base.get("javascript"),
                    "Node のテスト（再生エンジン・書き出し・コード・タブ譜の手直し）と、画面の操作のテスト（Chromium）で実行された行を合わせています。"
                    "空行・コメント・閉じかっこだけの行は数えません。")

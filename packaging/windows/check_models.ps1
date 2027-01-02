@@ -1,5 +1,5 @@
 ﻿# build_installer.ps1 で作ったアプリ（dist\windows）の中の Python とコードで、モデルを使う処理を通しで動かす。
-# main に入ったときの「モデルの通し実行」で使う。
+# GitHub Actions の「モデルの通し実行」で使う。
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..\..")
 $app = Join-Path (Get-Location) "dist\windows"
