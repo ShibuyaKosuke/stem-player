@@ -1,16 +1,19 @@
 const $ = id => document.getElementById(id);
 const WINDOWS = navigator.userAgent.includes('Windows'); // 画面の言葉をOSに合わせる（Finder / エクスプローラーなど）
 const STEMS = {
-  vocals: ['ボーカル', '#ef7d95'], drums: ['ドラム', '#f2b84b'], bass: ['ベース', '#6fb7e9'],
-  guitar: ['ギター', '#8fce7a'], piano: ['ピアノ', '#b79cf0'], other: ['その他', '#a9b3bd'],
+  vocals: [T('ボーカル'), '#ef7d95'], drums: [T('ドラム'), '#f2b84b'], bass: [T('ベース'), '#6fb7e9'],
+  guitar: [T('ギター'), '#8fce7a'], piano: [T('ピアノ'), '#b79cf0'], other: [T('その他'), '#a9b3bd'],
 };
-const MODELS = { htdemucs: '4パート', htdemucs_ft: '4パート高音質', htdemucs_6s: '6パート', stem_fission_small: '4パート最高音質' };
+const MODELS = { htdemucs: T('4パート'), htdemucs_ft: T('4パート高音質'), htdemucs_6s: T('6パート'), stem_fission_small: T('4パート最高音質') };
 const BEST = 'stem_fission_small'; // 使えるパソコンでだけ選べる（separator.best_unavailable）
+
+/** 分割しているほかのパソコンの名前。 */
+const workerName = song => serverText(song.worker_name) || T('別のパソコン');
 
 async function api(path, options = {}, base = '/api/songs') {
   const res = await fetch(base + path, { ...options, headers: { 'X-Stem-Player': '1' } });
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error || '通信に失敗しました'), { revision: data.revision });
+  if (!res.ok) throw Object.assign(new Error(serverText(data.error) || T('通信に失敗しました')), { revision: data.revision });
   return data;
 }
 /** 手直しを書き換えるか捨てる操作を送る。revision は、画面に出ている内容を表す値。そのあとほかのパソコンで変わっていたら、
@@ -27,13 +30,13 @@ async function sendOver(path, body, revision, question) {
 /** 手直しの全体を保存する。やめたら、直した内容を残したまま、エラーとして知らせる。 */
 async function saveEdits(path, editing, body) {
   if (await sendOver(path, body, editing.revision,
-    '直している間に、ほかのパソコンで変更されました。ほかのパソコンでの変更を消して、今の内容で保存しますか？')) return;
+    T('直している間に、ほかのパソコンで変更されました。ほかのパソコンでの変更を消して、今の内容で保存しますか？'))) return;
   editing.stale = true; // 直すのをやめたら、届いた内容を読み直す
-  throw new Error('保存していません。直すのをやめると、ほかのパソコンでの変更を表示します');
+  throw new Error(T('保存していません。直すのをやめると、ほかのパソコンでの変更を表示します'));
 }
 /** 手直しを捨てる操作（書き起こし直しなど）を送る。画面に出ていない手直しが届いていたら、確かめる。 */
 const discardEdits = (path, revision, body = {}) => sendOver(path, body, revision,
-  'ほかのパソコンで直した内容が届いています。続けると、その手直しは消えます。よろしいですか？');
+  T('ほかのパソコンで直した内容が届いています。続けると、その手直しは消えます。よろしいですか？'));
 const post = (id, action) => api(`/${id}/${action}`, { method: 'POST' });
 // 中身を書き換えると、WebKitでは押している途中のボタンのclickが消える。変化したときだけ更新する
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -181,8 +184,8 @@ function showMixerError(song, error) {
   if (mixer.song !== song) return;
   $('mixer-error').title = error;
   setText('mixer-error', !error ? '' : mixerState() === song.saved
-    ? '保存した音量や速度を読めないので、初期値で開いています。同期の途中なら、終わると自動で読み込みます。'
-    : '音量や速度の変更を、まだ保存できていません。自動で試し直しています。');
+    ? T('保存した音量や速度を読めないので、初期値で開いています。同期の途中なら、終わると自動で読み込みます。')
+    : T('音量や速度の変更を、まだ保存できていません。自動で試し直しています。'));
 }
 
 /** 設定を読めないか保存できない間、くり返し試す。何も変えていなければ読み込み、変えていれば保存する。 */
@@ -310,7 +313,7 @@ function rebuildBars() {
     $('reset-bars').hidden = song.first_beat == null && song.bar_scale === 1;
   }
   showTempo();
-  setText('bar-total', `/ ${bars.list.at(-1)?.number ?? 0} 小節`);
+  setText('bar-total', T`/ ${bars.list.at(-1)?.number ?? 0} 小節`);
   showBars();
   player.sendMetronome();
   if (player.loop?.on) player.sendLoop(); // 数える拍を、新しい小節に合わせる
@@ -321,7 +324,7 @@ function rebuildBars() {
 }
 
 function showTempo() {
-  setText('bpm', `約${Math.round(bars.bpm * player.rate)} BPM`);
+  setText('bpm', T`約${Math.round(bars.bpm * player.rate)} BPM`);
   setText('speed-value', `${Math.round(player.rate * 100)}%`);
   $('speed').value = Math.round(player.rate * 100);
 }
@@ -347,10 +350,10 @@ function showBars() {
   $('analyze').hidden = song?.beats !== 'error';
   $('count-in').disabled = $('loop-count').disabled = !ready;
   $('metronome').disabled = !ready;
-  $('metronome').title = ready ? 'クリック（K）。拍に合わせてクリックを鳴らします。小節の1拍目は高い音です'
-    : 'クリック（K）。拍を検出できた曲で使えます';
-  setText('bars-note', ready ? '' : song?.beats === 'error' ? '小節を解析できませんでした。'
-    : bars.data ? '拍を検出できない曲のため、小節は表示できません。' : '小節を解析しています…');
+  $('metronome').title = ready ? T('クリック（K）。拍に合わせてクリックを鳴らします。小節の1拍目は高い音です')
+    : T('クリック（K）。拍を検出できた曲で使えます');
+  setText('bars-note', ready ? '' : song?.beats === 'error' ? T('小節を解析できませんでした。')
+    : bars.data ? T('拍を検出できない曲のため、小節は表示できません。') : T('小節を解析しています…'));
 }
 
 /** 解析が終わっていれば結果を読み込む。再生は止めない。 */
@@ -405,7 +408,7 @@ async function syncChords() {
   $('chords').hidden = song.beats !== 'done' || (!!chords.data && !ready);
   $('chord-lines').hidden = $('chord-edit').hidden = !ready;
   $('chords-retry').hidden = song.chords !== 'error';
-  setText('chords-note', ready ? '' : song.chords === 'error' ? 'コードを解析できませんでした。' : 'コードを解析しています…');
+  setText('chords-note', ready ? '' : song.chords === 'error' ? T('コードを解析できませんでした。') : T('コードを解析しています…'));
   if (song.chords === 'done' && !chords.data) {
     try { await loadChords(song); syncChords(); } catch { /* 次回の更新で再試行する */ }
   }
@@ -470,7 +473,7 @@ function openChordEdit() {
     ranges: { part: [part.first, part.last], all: [first, last], rest: [beat, bar.parts.at(-1).last], beat: [beat, beat] },
   };
   const name = chordName(part.chord, chords.data.key, player.key);
-  $('chord-where').textContent = `${bar.number}小節目の「${name}」${player.key ? '（表示中のキーで入力）' : ''}`;
+  $('chord-where').textContent = T`${bar.number}小節目の「${name}」${player.key ? T('（表示中のキーで入力）') : ''}`;
   $('chord-name').value = name;
   $('chord-range').value = 'part';
   $('chord-error').textContent = '';
@@ -501,7 +504,7 @@ async function saveChord(mode) {
   const query = new URLSearchParams({ mode, from, to });
   if (mode === 'set') {
     const chord = parseChord($('chord-name').value, key);
-    if (chord === undefined) { $('chord-error').textContent = 'コード名を読み取れません。例: Am7、B♭maj7、C/E、N.C.'; return; }
+    if (chord === undefined) { $('chord-error').textContent = T('コード名を読み取れません。例: Am7、B♭maj7、C/E、N.C.'); return; }
     if (chord) {
       query.set('root', chord.root); query.set('suffix', chord.suffix);
       if (chord.bass != null) query.set('bass', chord.bass);
@@ -533,18 +536,18 @@ async function syncLyrics() {
   $('transcribe').hidden = state != null || !song.stems.includes('vocals');
   $('lyrics').hidden = state == null || lyrics.hidden;
   $('lyrics-toggle').hidden = state == null;
-  setText('lyrics-toggle', lyrics.hidden ? '歌詞を表示' : '歌詞を隠す');
+  setText('lyrics-toggle', lyrics.hidden ? T('歌詞を表示') : T('歌詞を隠す'));
   $('lyrics-all').hidden = !lyrics.data;
   $('lyrics-stop').hidden = !canCancel(song, state);
   showPrintButton();
   $('lyrics-retry').hidden = state !== 'error';
   setText('lyrics-note', {
-    queued: '歌詞の書き起こしを待っています…',
-    processing: song.lyrics_progress ? `歌詞を書き起こしています… ${song.lyrics_progress}%`
-      : '歌詞を書き起こす準備をしています。初回はモデル（約1.6GB）をダウンロードするため時間がかかります。',
-    error: `歌詞を書き起こせませんでした${song.lyrics_error ? `（${song.lyrics_error}）` : ''}`,
-    done: !lyrics.data ? lyrics.error : song.lyrics_error ? `書き起こし直せなかったので、前の歌詞です（${song.lyrics_error}）`
-      : !lyrics.data.lines.length ? '歌詞を聞き取れませんでした。' : '',
+    queued: T('歌詞の書き起こしを待っています…'),
+    processing: song.lyrics_progress ? T`歌詞を書き起こしています… ${song.lyrics_progress}%`
+      : T('歌詞を書き起こす準備をしています。初回はモデル（約1.6GB）をダウンロードするため時間がかかります。'),
+    error: T`歌詞を書き起こせませんでした${song.lyrics_error ? T`（${serverText(song.lyrics_error)}）` : ''}`,
+    done: !lyrics.data ? lyrics.error : song.lyrics_error ? T`書き起こし直せなかったので、前の歌詞です（${serverText(song.lyrics_error)}）`
+      : !lyrics.data.lines.length ? T('歌詞を聞き取れませんでした。') : '',
   }[state] ?? '');
   if (state === 'done' && !lyrics.data) {
     try {
@@ -585,14 +588,14 @@ function renderLyricsEditor(focus = null) {
   $('lyrics-editor').replaceChildren(...lyrics.draft.map((line, k) => {
     const li = document.createElement('li');
     li.setAttribute('aria-current', k === now);
-    li.innerHTML = `<button class="time" title="この行の頭から再生"></button>
-      <button class="set" title="この行の始まりを、再生位置（${clockTenth(player.position)}）に合わせる" aria-label="始まりを再生位置に合わせる">⏱</button>
-      <input type="text" aria-label="${k + 1}行目の歌詞" spellcheck="false">
-      <button class="remove" title="この行を消す" aria-label="${k + 1}行目を消す">×</button>`;
+    li.innerHTML = `<button class="time" title="${T('この行の頭から再生')}"></button>
+      <button class="set" title="${T`この行の始まりを、再生位置（${clockTenth(player.position)}）に合わせる`}" aria-label="${T('始まりを再生位置に合わせる')}">⏱</button>
+      <input type="text" aria-label="${T`${k + 1}行目の歌詞`}" spellcheck="false">
+      <button class="remove" title="${T('この行を消す')}" aria-label="${T`${k + 1}行目を消す`}">×</button>`;
     const [time, set, input, remove] = li.children;
-    time.textContent = (line.guess ? '約' : '') + clockTenth(line.start);
+    time.textContent = (line.guess ? T('約') : '') + clockTenth(line.start);
     time.classList.toggle('guess', !!line.guess);
-    if (line.guess) time.title = '前後の行から推定した時刻です。クリックするとその位置から聞けます';
+    if (line.guess) time.title = T('前後の行から推定した時刻です。クリックするとその位置から聞けます');
     time.onclick = () => player.seek(line.start);
     input.value = line.text;
     input.oninput = () => { line.text = input.value; };
@@ -632,14 +635,14 @@ function applyPaste() {
   try { result = fitLyrics($('paste-text').value, lyrics.draft, player.duration); } catch (e) { setText('paste-error', e.message); return; }
   const { lines, matched } = result, guessed = lines.filter(l => l.guess).length;
   if (!lines.length) {
-    setText('paste-error', $('paste-text').value.trim() ? '今の歌詞と合う行が見つかりません。この曲の歌詞か確かめてください。' : '歌詞を貼り付けてください。');
+    setText('paste-error', $('paste-text').value.trim() ? T('今の歌詞と合う行が見つかりません。この曲の歌詞か確かめてください。') : T('歌詞を貼り付けてください。'));
     return;
   }
   lyrics.draft = lines;
   $('paste-dialog').close();
   renderLyricsEditor(0);
-  setText('lyrics-fit', guessed ? `${lines.length}行のうち${matched}行の時刻を合わせました。「約」の付いた${guessed}行は推定なので、聞いて確かめてください。`
-    : `${lines.length}行の時刻を合わせました。`);
+  setText('lyrics-fit', guessed ? T`${lines.length}行のうち${matched}行の時刻を合わせました。「約」の付いた${guessed}行は推定なので、聞いて確かめてください。`
+    : T`${lines.length}行の時刻を合わせました。`);
 }
 
 /** 始まりを変えた行を、時刻の順に並べ直して表示し直す。 */
@@ -671,7 +674,7 @@ async function saveLyrics() {
 }
 
 async function revertLyrics() {
-  if (!confirm('手で直したところをすべて取り消して、書き起こした結果に戻しますか？')) return;
+  if (!confirm(T('手で直したところをすべて取り消して、書き起こした結果に戻しますか？'))) return;
   const { songId, revision } = lyrics.editing;
   try { await discardEdits(`/${songId}/reset-lyrics`, revision); } catch (e) { setText('lyrics-error', e.message); return; }
   stopEditingLyrics();
@@ -693,7 +696,7 @@ async function reloadLyrics(songId) {
 function leaveLyricsEditor() {
   if (!lyrics.draft) return true;
   const changed = JSON.stringify(lyrics.draft) !== JSON.stringify(lyrics.data.lines);
-  if (changed && !confirm('直した歌詞を保存せずに閉じますか？')) return false;
+  if (changed && !confirm(T('直した歌詞を保存せずに閉じますか？'))) return false;
   const { songId, stale } = lyrics.editing;
   stopEditingLyrics();
   if (stale) reloadLyrics(songId);
@@ -712,14 +715,14 @@ function openLyrics() {
     return li;
   }));
   lyrics.shown = null;
-  setText('lyrics-hint', `${lyrics.data.edited ? '手で直した歌詞です。' : 'Whisperによる自動の書き起こしです。'}行をクリックするとその位置へ移動します。`);
+  setText('lyrics-hint', `${lyrics.data.edited ? T('手で直した歌詞です。') : T('Whisperによる自動の書き起こしです。')}${T('行をクリックするとその位置へ移動します。')}`);
   if (!$('lyrics-dialog').open) $('lyrics-dialog').showModal();
   showLyrics();
   $('lyrics-list').querySelector('[aria-current=true]')?.scrollIntoView({ block: 'center' });
 }
 
 async function transcribe() {
-  if (lyrics.data?.edited && !confirm('書き起こし直すと、手で直した歌詞は消えます。よろしいですか？')) return;
+  if (lyrics.data?.edited && !confirm(T('書き起こし直すと、手で直した歌詞は消えます。よろしいですか？'))) return;
   lyrics.hidden = false; // 進み具合が見えるようにする
   try {
     if (!await discardEdits(`/${selected}/transcribe`, lyrics.data?.revision)) lyrics.data = null; // 届いた手直しを読み込む
@@ -734,8 +737,8 @@ async function transcribe() {
 const tab = { songId: null, instrument: 'guitar', open: null, loaded: {}, error: '', data: null, page: null };
 // 楽器ごとの、曲の情報のキー・APIの名前・表示名
 const TAB_KINDS = {
-  guitar: { field: 'tab', path: 'tab', label: 'ギター', frets: 22 },
-  bass: { field: 'bass_tab', path: 'bass-tab', label: 'ベース', frets: 20 },
+  guitar: { field: 'tab', path: 'tab', label: T('ギター'), frets: 22 },
+  bass: { field: 'bass_tab', path: 'bass-tab', label: T('ベース'), frets: 20 },
 };
 const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 let tunings = null; // 楽器ごとの選べるチューニング { guitar: [{ id, name, tuning }] }、max_capo
@@ -751,11 +754,11 @@ async function showTuning(instrument, data) {
   if (select.dataset.instrument !== instrument) {
     select.dataset.instrument = instrument;
     select.replaceChildren(...list.map(t => Object.assign(document.createElement('option'), {
-      value: t.id, textContent: `${t.name}（${t.tuning.map(n => NOTE_NAMES[n % 12]).join(' ')}）` })));
+      value: t.id, textContent: T`${serverText(t.name)}（${t.tuning.map(n => NOTE_NAMES[n % 12]).join(' ')}）` })));
   }
   if (!capo.options.length) {
     capo.replaceChildren(...Array.from({ length: tunings.max_capo + 1 }, (_, n) =>
-      Object.assign(document.createElement('option'), { value: n, textContent: n ? `カポ ${n}` : 'カポなし' })));
+      Object.assign(document.createElement('option'), { value: n, textContent: n ? T`カポ ${n}` : T('カポなし') })));
   }
   select.value = data.tuning_name ?? 'standard';
   capo.value = data.capo ?? 0;
@@ -766,7 +769,7 @@ async function retuneTab() {
   const song = currentSong(), instrument = tab.instrument, data = tab.loaded[instrument];
   if (!song || !data) return;
   const body = { instrument, tuning: $('tab-tuning').value, capo: Number($('tab-capo').value) };
-  if (data.edited && !confirm('チューニングやカポを変えると、弦とフレットを割り当て直すので、手で直したタブ譜は消えます。よろしいですか？')) {
+  if (data.edited && !confirm(T('チューニングやカポを変えると、弦とフレットを割り当て直すので、手で直したタブ譜は消えます。よろしいですか？'))) {
     showTuning(instrument, data);
     return;
   }
@@ -779,9 +782,9 @@ async function retuneTab() {
 
 /** チューニングとカポの説明（レギュラー・カポなしなら空）。 */
 function tuningNote(data) {
-  const name = tunings?.tunings[tab.instrument]?.find(t => t.id === data.tuning_name)?.name;
-  const parts = [data.tuning_name && data.tuning_name !== 'standard' ? name : '', data.capo ? `カポ${data.capo}` : ''].filter(Boolean);
-  return parts.length ? `（${parts.join('・')}）` : '';
+  const name = tunings?.tunings[tab.instrument]?.find(t => t.id === data.tuning_name)?.name ?? '';
+  const parts = [data.tuning_name && data.tuning_name !== 'standard' ? serverText(name) : '', data.capo ? T`カポ${data.capo}` : ''].filter(Boolean);
+  return parts.length ? T`（${parts.join(T('・'))}）` : '';
 }
 
 /** 採譜の状態を表示し、終わっていれば結果を読み込む。 */
@@ -799,7 +802,7 @@ async function syncTab() {
   // 直している途中に、ほかのパソコンで採譜し直されたときなどは、編集をやめる
   if (tab.editing && (tab.editing.instrument !== instrument || state !== 'done')) {
     stopTabEdit();
-    alert('タブ譜が採譜し直されたため、直している途中の内容を保存できませんでした。');
+    alert(T('タブ譜が採譜し直されたため、直している途中の内容を保存できませんでした。'));
   }
   // 採譜し直している楽器は、表示していなくても古い結果を捨てる（戻ったときに読み込み直す）
   for (const [i, { field: f }] of Object.entries(TAB_KINDS)) if (song[f] !== 'done') delete tab.loaded[i];
@@ -807,7 +810,7 @@ async function syncTab() {
   if (tab.data !== data) { tab.data = data; tab.page = null; }
   const open = tab.open ?? available.some(i => song[TAB_KINDS[i].field] != null);
   $('tab').hidden = !open;
-  setText('tab-toggle', open ? 'タブ譜を隠す' : 'タブ譜を表示');
+  setText('tab-toggle', open ? T('タブ譜を隠す') : T('タブ譜を表示'));
   for (const i of Object.keys(TAB_KINDS)) {
     $(`tab-${i}`).hidden = !available.includes(i) || available.length < 2;
     $(`tab-${i}`).setAttribute('aria-pressed', i === instrument);
@@ -820,14 +823,14 @@ async function syncTab() {
   $('tab-redo').hidden = !data;
   $('tab-edit').hidden = !data;
   showTuning(instrument, data);
-  const error = song[`${field}_error`];
+  const error = serverText(song[`${field}_error`]);
   setText('tab-note', {
-    null: `${label}のタブ譜はまだありません。`,
-    queued: `${label}のタブ譜の採譜を待っています…`,
-    processing: `${label}の音を聞き取っています… ${song[`${field}_progress`] ?? 0}%`,
-    error: `${label}のタブ譜を作れませんでした${error ? `（${error}）` : ''}`,
-    done: !data ? tab.error : error ? `採譜し直せなかったので、前のタブ譜です（${error}）` : !data.notes.length ? (data.edited ? `${label}の音をすべて消しました。` : `${label}の音を聞き取れませんでした。`)
-      : `${data.edited ? '手で直したタブ譜です。' : '自動の採譜です。間違いもあります。'}${tuningNote(data)}${player.key ? '（キーを変えても、元のキーのままです）' : ''}`,
+    null: T`${label}のタブ譜はまだありません。`,
+    queued: T`${label}のタブ譜の採譜を待っています…`,
+    processing: T`${label}の音を聞き取っています… ${song[`${field}_progress`] ?? 0}%`,
+    error: T`${label}のタブ譜を作れませんでした${error ? T`（${error}）` : ''}`,
+    done: !data ? tab.error : error ? T`採譜し直せなかったので、前のタブ譜です（${error}）` : !data.notes.length ? (data.edited ? T`${label}の音をすべて消しました。` : T`${label}の音を聞き取れませんでした。`)
+      : `${data.edited ? T('手で直したタブ譜です。') : T('自動の採譜です。間違いもあります。')}${tuningNote(data)}${player.key ? T('（キーを変えても、元のキーのままです）') : ''}`,
   }[state] ?? '');
   if (state === 'done' && !data) {
     try {
@@ -941,7 +944,7 @@ const onPage = (note, page) => note.start >= page.start - 0.01 && note.start < p
 /** 表示する音符。直している間は、直している途中のもの。 */
 const tabNotes = () => tab.editing?.draft ?? tab.data?.notes ?? [];
 const describeTabNote = note =>
-  `${clockTenth(note.start)} ${note.string}弦 ${note.fret}フレット（${NOTE_NAMES[note.pitch % 12]}${Math.floor(note.pitch / 12) - 1}）`;
+  T`${clockTenth(note.start)} ${note.string}弦 ${note.fret}フレット（${NOTE_NAMES[note.pitch % 12]}${Math.floor(note.pitch / 12) - 1}）`;
 
 /** 画面に描いた音を、読み上げとキーボードで使えるボタンの一覧にもする。直している間は、押すとその音を選ぶ。 */
 function listTabNotes(page) {
@@ -949,7 +952,7 @@ function listTabNotes(page) {
   if (tab.editing) tab.editing.listed = true;
   $('tab-notes').replaceChildren(...notes.map(note => {
     const li = document.createElement('li'), button = document.createElement('button');
-    button.textContent = describeTabNote(note) + (note.edited && tab.editing ? '（直した音）' : '');
+    button.textContent = describeTabNote(note) + (note.edited && tab.editing ? T('（直した音）') : '');
     button.onclick = () => tab.editing ? (selectTabNote(note), $('tab-staff').focus()) : player.seek(note.start);
     li.append(button);
     return li;
@@ -972,9 +975,9 @@ function startTabEdit() {
   canvas.hidden = false;
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'application');
-  canvas.setAttribute('aria-label', 'タブ譜の編集。' + $('tab-help').firstChild.textContent);
+  canvas.setAttribute('aria-label', T('タブ譜の編集。') + $('tab-help').firstChild.textContent);
   canvas.removeAttribute('aria-hidden');
-  canvas.title = '音をクリックで選ぶ。空いた所をダブルクリックで音を足す';
+  canvas.title = T('音をクリックで選ぶ。空いた所をダブルクリックで音を足す');
   setText('tab-error', '');
   selectTabNote(draft.find(n => onPage(n, page) && n.end > player.position) ?? draft.find(n => onPage(n, page)) ?? null);
   canvas.focus();
@@ -989,7 +992,7 @@ function stopTabEdit() {
   canvas.removeAttribute('role');
   canvas.removeAttribute('aria-label');
   canvas.setAttribute('aria-hidden', 'true');
-  canvas.title = 'クリックでその位置へ移動';
+  canvas.title = T('クリックでその位置へ移動');
   tab.page = null;
   syncTab();
 }
@@ -999,7 +1002,7 @@ const tabChanged = () => tab.editing && JSON.stringify(tab.editing.draft) !== ta
 /** 直している途中なら、捨ててよいか確かめる。 */
 function leaveTabEditor() {
   if (!tab.editing) return true;
-  if (tabChanged() && !confirm('直したタブ譜を保存せずにやめますか？')) return false;
+  if (tabChanged() && !confirm(T('直したタブ譜を保存せずにやめますか？'))) return false;
   if (tab.editing.stale) delete tab.loaded[tab.editing.instrument];
   stopTabEdit();
   return true;
@@ -1009,7 +1012,7 @@ function selectTabNote(note) {
   const editing = tab.editing;
   editing.selected = note;
   if (note && !onPage(note, editing.page)) { editing.page = tabPage(note.start); editing.listed = false; }
-  setText('tab-selected', note ? `${describeTabNote(note)}${note.edited ? '・直した音' : ''}` : '音を選んでいません');
+  setText('tab-selected', note ? `${describeTabNote(note)}${note.edited ? T('・直した音') : ''}` : T('音を選んでいません'));
   $('tab-delete').disabled = !note;
   $('tab-undo').disabled = !editing.history.length;
   drawTab();
@@ -1020,7 +1023,7 @@ function changeTab(fn) {
   const editing = tab.editing, before = editing.draft, index = before.indexOf(editing.selected);
   const result = fn(before.slice(), index);
   if (!result) {
-    setText('tab-selected', `${editing.selected ? describeTabNote(editing.selected) : '音を選んでいません'}（その操作はできません）`);
+    setText('tab-selected', T`${editing.selected ? describeTabNote(editing.selected) : T('音を選んでいません')}（その操作はできません）`);
     return;
   }
   editing.history.push({ draft: before, index });
@@ -1155,7 +1158,7 @@ async function saveTab() {
 }
 
 async function revertTab() {
-  if (!confirm('手で直したところをすべて取り消して、採譜した結果に戻しますか？')) return;
+  if (!confirm(T('手で直したところをすべて取り消して、採譜した結果に戻しますか？'))) return;
   const { songId, instrument, revision } = tab.editing;
   try { await discardEdits(`/${songId}/reset-${TAB_KINDS[instrument].path}`, revision); } catch (e) { setText('tab-error', e.message); return; }
   delete tab.loaded[instrument];
@@ -1166,7 +1169,7 @@ async function revertTab() {
 async function startTab() {
   const song = currentSong(), available = Object.keys(TAB_KINDS).filter(i => song.stems.includes(i));
   const instrument = available.includes(tab.instrument) ? tab.instrument : available[0];
-  if (tab.loaded[instrument]?.edited && !confirm('採譜し直すと、手で直したタブ譜は消えます。よろしいですか？')) return;
+  if (tab.loaded[instrument]?.edited && !confirm(T('採譜し直すと、手で直したタブ譜は消えます。よろしいですか？'))) return;
   tab.open = true; // 進み具合が見えるようにする
   try {
     if (!await discardEdits(`/${selected}/${TAB_KINDS[instrument].path}`, tab.loaded[instrument]?.revision)) delete tab.loaded[instrument]; // 届いた手直しを読み込む
@@ -1214,9 +1217,9 @@ async function syncSections() {
 
 /** 区間の範囲を、小節がわかれば小節で、わからなければ時刻で表す。 */
 function sectionRange({ start, end }) {
-  if (!bars.list.length) return `${clock(start)}〜${clock(end)}`;
+  if (!bars.list.length) return T`${clock(start)}〜${clock(end)}`;
   const at = t => bars.list[clampIndex(bars.list.findLastIndex(b => b.beats[0] <= t))].number;
-  return `${at(start + 0.02)}〜${at(end - 0.02)}小節`;
+  return T`${at(start + 0.02)}〜${at(end - 0.02)}小節`;
 }
 
 const sameRange = (a, b) => !!a && !!b && Math.abs(a.start - b.start) < 0.01 && Math.abs(a.end - b.end) < 0.01;
@@ -1226,14 +1229,14 @@ function showSections() {
   const current = list.findIndex(s => sameRange(s, loop));
   const option = (value, text, disabled = false) => Object.assign(document.createElement('option'), { value, textContent: text, disabled });
   select.replaceChildren(
-    option('', sections.error ? '区間を読めません' : list.length ? '区間を選ぶ' : '区間'),
-    ...list.map((s, i) => option(String(i), `${i < 9 ? `${i + 1}. ` : ''}${s.name}（${sectionRange(s)}）`)),
-    option('save', '＋ 今の区間を保存…', !loop),
-    option('manage', '区間の管理…', !list.length),
+    option('', sections.error ? T('区間を読めません') : list.length ? T('区間を選ぶ') : T('区間')),
+    ...list.map((s, i) => option(String(i), T`${i < 9 ? `${i + 1}. ` : ''}${s.name}（${sectionRange(s)}）`)),
+    option('save', T('＋ 今の区間を保存…'), !loop),
+    option('manage', T('区間の管理…'), !list.length),
   );
   select.value = current >= 0 ? String(current) : '';
   select.disabled = sections.list == null;
-  select.title = sections.error || '名前を付けて保存した区間（1〜9 キーでも呼び出せます）';
+  select.title = sections.error || T('名前を付けて保存した区間（1〜9 キーでも呼び出せます）');
   const ruler = $('ruler'), rows = list.length ? Math.max(...sectionRows()) + 1 : 0;
   if (ruler) { // 区間の段のぶん、目盛りを高くする
     ruler.style.height = rows ? `${26 + rows * SECTION_ROW}px` : '';
@@ -1259,7 +1262,7 @@ async function saveSections(change) {
   const list = change(latest);
   if (!list) {
     show(latest);
-    throw new Error('この区間は、ほかのパソコンで変更か削除がされています');
+    throw new Error(T('この区間は、ほかのパソコンで変更か削除がされています'));
   }
   await api(`/${songId}/sections`, { method: 'POST', body: JSON.stringify({ sections: list }) });
   show(list.map(s => ({ ...s, name: s.name.trim() })).sort((a, b) => a.start - b.start || a.end - b.end));
@@ -1274,9 +1277,9 @@ const changeSection = (section, values) => saveSections(latest => {
 function addSection() {
   const loop = player.loop;
   if (!loop) return;
-  askNames('区間を保存', [{ label: '名前', value: '', placeholder: `例: サビ（${sectionRange(loop)}）` }],
+  askNames(T('区間を保存'), [{ label: T('名前'), value: '', placeholder: T`例: サビ（${sectionRange(loop)}）` }],
     async ([name]) => {
-      if (!name.trim()) throw new Error('名前を入れてください');
+      if (!name.trim()) throw new Error(T('名前を入れてください'));
       await saveSections(latest => [...latest, { name, start: loop.start, end: loop.end }]);
     });
 }
@@ -1299,17 +1302,17 @@ function renderSectionsDialog() {
     const li = document.createElement('li'), row = document.createElement('div'), range = document.createElement('small');
     row.className = 'row';
     range.textContent = sectionRange(section);
-    const name = button(section.name, `${section.name}をリピートする`, () => { applySection(i); $('sections-dialog').close(); });
+    const name = button(section.name, T`${section.name}をリピートする`, () => { applySection(i); $('sections-dialog').close(); });
     name.className = 'name';
-    const rename = button('名前', `${section.name}の名前を変更`, () => askNames('区間の名前を変更', [{ label: '名前', value: section.name }],
+    const rename = button(T('名前|変える'), T`${section.name}の名前を変更`, () => askNames(T('区間の名前を変更'), [{ label: T('名前'), value: section.name }],
       async ([value]) => {
-        if (!value.trim()) throw new Error('名前を入れてください');
+        if (!value.trim()) throw new Error(T('名前を入れてください'));
         await changeSection(section, { name: value });
       }));
-    const update = button('今の区間にする', `${section.name}の範囲を今のリピートの区間にする`,
+    const update = button(T('今の区間にする'), T`${section.name}の範囲を今のリピートの区間にする`,
       () => run(section, { start: player.loop.start, end: player.loop.end }));
     update.disabled = !player.loop || sameRange(section, player.loop);
-    const remove = button('削除', `${section.name}を削除`, () => run(section));
+    const remove = button(T('削除'), T`${section.name}を削除`, () => run(section));
     row.append(name, range, rename, update, remove);
     li.append(row);
     return li;
@@ -1426,7 +1429,7 @@ function sectionRows() {
 function makeRuler() {
   const ruler = document.createElement('div');
   ruler.id = 'ruler';
-  ruler.innerHTML = '<span>小節</span><canvas title="クリック: その小節の頭へ移動 / ドラッグ: リピート区間を指定 / 下の段の区間をクリック: その区間をリピート"></canvas>';
+  ruler.innerHTML = `<span>${T('小節')}</span><canvas title="${T('クリック: その小節の頭へ移動 / ドラッグ: リピート区間を指定 / 下の段の区間をクリック: その区間をリピート')}"></canvas>`;
   const canvas = ruler.querySelector('canvas');
   const timeAt = e => {
     const box = canvas.getBoundingClientRect();
@@ -1526,7 +1529,7 @@ async function syncSetlists() {
 
 function showSetlists() {
   const select = $('setlist');
-  const options = [new Option('すべての曲', ''), ...library.setlists.map(s => new Option(`${s.name}（${s.songs.length}曲）`, s.id))];
+  const options = [new Option(T('すべての曲'), ''), ...library.setlists.map(s => new Option(T`${s.name}（${s.songs.length}曲）`, s.id))];
   select.replaceChildren(...options);
   select.value = library.setlist;
   $('setlist-rename').hidden = $('setlist-delete').hidden = !library.setlist;
@@ -1585,7 +1588,7 @@ let settingsInfo = null;
 async function showLibraryPlace() {
   try { settingsInfo = await api('/settings', {}, '/api'); } catch { return; }
   const cloud = settingsInfo.clouds.find(c => c.path === settingsInfo.library);
-  setText('library-name', cloud ? `ライブラリ: ${cloud.name}` : settingsInfo.library === settingsInfo.default ? 'ライブラリ: このパソコン' : 'ライブラリ: 指定したフォルダ');
+  setText('library-name', cloud ? T`ライブラリ: ${cloud.name}` : settingsInfo.library === settingsInfo.default ? T('ライブラリ: このパソコン') : T('ライブラリ: 指定したフォルダ'));
   $('library-name').title = settingsInfo.library;
 }
 
@@ -1596,13 +1599,13 @@ let shareTimer = 0;
 async function openShare() {
   $('settings-dialog').close();
   $('share-code').replaceChildren();
-  setText('share-status', '準備しています…');
+  setText('share-status', T('準備しています…'));
   $('share-dialog').showModal();
   try {
     const { svg } = await api('/start', { method: 'POST' }, '/api/share');
     if (!$('share-dialog').open) { stopShare(); return; } // 準備の間に閉じた
     $('share-code').innerHTML = svg;
-    setText('share-status', '読み取りを待っています…');
+    setText('share-status', T('読み取りを待っています…'));
     shareTimer = setInterval(syncShare, 2000);
   } catch (e) { setText('share-status', e.message); }
 }
@@ -1612,8 +1615,8 @@ async function syncShare() {
     const { active, sent } = await api('', {}, '/api/share');
     if (!$('share-dialog').open) return;
     if (!active) { $('share-code').replaceChildren(); clearInterval(shareTimer); }
-    setText('share-status', !active ? 'しばらく使われなかったので、終わりました。送るときは開き直してください。'
-      : sent.length ? `${sent.length}曲を送りました（${sent.at(-1)}）` : '読み取りを待っています…');
+    setText('share-status', !active ? T('しばらく使われなかったので、終わりました。送るときは開き直してください。')
+      : sent.length ? T`${sent.length}曲を送りました（${sent.at(-1)}）` : T('読み取りを待っています…'));
   } catch { /* 次の確認で */ }
 }
 
@@ -1630,9 +1633,9 @@ let update = null; // { current, latest, enabled, available, notify }
 function showUpdate(status) {
   update = status;
   $('update').hidden = !status.notify;
-  setText('update-text', status.notify ? `新しい版 ${status.latest} があります（今は ${status.current}）` : '');
+  setText('update-text', status.notify ? T`新しい版 ${status.latest} があります（今は ${status.current}）` : '');
   $('settings-update').checked = status.enabled;
-  setText('settings-version', status.current ? `今の版は ${status.current} です。` : '');
+  setText('settings-version', status.current ? T`今の版は ${status.current} です。` : '');
 }
 
 async function syncUpdate() {
@@ -1649,8 +1652,8 @@ async function checkUpdate() {
   try {
     const status = await updateAction('check');
     showUpdate(status);
-    if (!status.available) alert(status.current ? `お使いの ${status.current} は最新です。` : `公開されている最新の版は ${status.latest} です。`);
-    else if (confirm(`新しい版 ${status.latest} があります（今は ${status.current}）。ダウンロードのページを開きますか？`)) await openUpdate();
+    if (!status.available) alert(status.current ? T`お使いの ${status.current} は最新です。` : T`公開されている最新の版は ${status.latest} です。`);
+    else if (confirm(T`新しい版 ${status.latest} があります（今は ${status.current}）。ダウンロードのページを開きますか？`)) await openUpdate();
   } catch (e) { alert(e.message); }
 }
 
@@ -1665,6 +1668,9 @@ async function openSettings() {
   $('settings-choices').hidden = $('settings-apply').hidden = $('settings-default').hidden = info.fixed;
   $('settings-choose').hidden = !info.can_choose;
   $('settings-path').value = '';
+  $('settings-language').value = info.language;
+  setText('settings-language-note', WINDOWS ? T('ファイルを選ぶ画面などは、Windows の言語で出ます。')
+    : T('ファイルを選ぶ画面などの言語は、次に起動したときに変わります。'));
   const pick = path => {
     $('settings-path').value = path;
     $('settings-clouds').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.path === path));
@@ -1672,7 +1678,7 @@ async function openSettings() {
   $('settings-clouds').replaceChildren(...info.clouds.map(cloud => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = `${cloud.name} に置く`;
+    button.textContent = T`${cloud.name} に置く`;
     button.title = cloud.path;
     button.dataset.path = cloud.path;
     button.setAttribute('aria-pressed', false);
@@ -1686,13 +1692,28 @@ async function openSettings() {
   $('settings-dialog').showModal();
 }
 
+/** 画面の言語を変える。画面を読み込み直すので、開いている曲を開き直す。 */
+async function changeLanguage(language) {
+  try {
+    if (notice) throw new Error(T('曲を追加しています。終わってから変えてください'));
+    if (!leaveTabEditor()) throw new Error('');
+    await api('/settings/language', { method: 'POST', body: JSON.stringify({ language }) }, '/api');
+  } catch (e) {
+    $('settings-language').value = settingsInfo.language;
+    setText('settings-error', e.message);
+    return;
+  }
+  try { if (selected) sessionStorage.setItem('reopen', selected); } catch { /* 開き直さない */ }
+  location.reload();
+}
+
 async function changeLibrary(path) {
   path = path.trim();
-  if (!path) { setText('settings-error', '場所を選んでください'); return; }
+  if (!path) { setText('settings-error', T('場所を選んでください')); return; }
   const move = $('settings-move').checked && settingsInfo.songs > 0;
-  if (!confirm(move ? `ライブラリを「${path}」にして、今の${settingsInfo.songs}曲を移します。曲が多いと時間がかかります。よろしいですか？`
-    : `ライブラリを「${path}」にします。今の曲は元の場所に残ります。よろしいですか？`)) return;
-  setText('settings-error', move ? '移しています…（閉じずにお待ちください）' : '');
+  if (!confirm(move ? T`ライブラリを「${path}」にして、今の${settingsInfo.songs}曲を移します。曲が多いと時間がかかります。よろしいですか？`
+    : T`ライブラリを「${path}」にします。今の曲は元の場所に残ります。よろしいですか？`)) return;
+  setText('settings-error', move ? T('移しています…（閉じずにお待ちください）') : '');
   $('settings-apply').disabled = true;
   try {
     const result = await api('/settings/library', { method: 'POST', body: JSON.stringify({ path, move }) }, '/api');
@@ -1702,8 +1723,8 @@ async function changeLibrary(path) {
     await refresh();
     await loadSetlists();
     await showLibraryPlace();
-    const kept = result.kept ? `${result.kept}曲は、新しい場所に同じ曲があるため移していません（元の場所に残っています）。` : '';
-    if (result.moved || kept) alert([result.moved ? `${result.moved}曲を移しました。` : '', kept].filter(Boolean).join('\n'));
+    const kept = result.kept ? T`${result.kept}曲は、新しい場所に同じ曲があるため移していません（元の場所に残っています）。` : '';
+    if (result.moved || kept) alert([result.moved ? T`${result.moved}曲を移しました。` : '', kept].filter(Boolean).join('\n'));
   } catch (e) { setText('settings-error', e.message); }
   $('settings-apply').disabled = false;
 }
@@ -1733,7 +1754,7 @@ function askNames(title, fields, save) {
 
 function renameSong(song) {
   const base = { title: song.title, artist: song.artist }; // 入れている間に、ほかのパソコンで変わった欄を消さない
-  askNames('名前を変更', [{ label: '曲名', value: song.title }, { label: 'アーティスト', value: song.artist, placeholder: 'なくてもかまいません' }],
+  askNames(T('名前を変更'), [{ label: T('曲名'), value: song.title }, { label: T('アーティスト'), value: song.artist, placeholder: T('なくてもかまいません') }],
     async ([title, artist]) => {
       await api(`/${song.id}/rename`, { method: 'POST', body: JSON.stringify({ title, artist, base }) });
       await refresh();
@@ -1742,7 +1763,7 @@ function renameSong(song) {
 }
 
 function newSetlist(addSong = null) {
-  askNames('新しいセットリスト', [{ label: '名前', value: '', placeholder: '例: 12月のライブ' }], async ([name]) => {
+  askNames(T('新しいセットリスト'), [{ label: T('名前'), value: '', placeholder: T('例: 12月のライブ') }], async ([name]) => {
     const setlist = await api('/setlists', { method: 'POST', body: JSON.stringify({ name }) }, '/api');
     if (addSong) await api(`/setlists/${setlist.id}`, { method: 'POST', body: JSON.stringify({ songs: [addSong.id] }) }, '/api');
     library.setlist = setlist.id;
@@ -1752,12 +1773,12 @@ function newSetlist(addSong = null) {
 
 function renameSetlist() {
   const setlist = currentSetlist();
-  askNames('セットリストの名前を変更', [{ label: '名前', value: setlist.name }], ([name]) => saveSetlist(setlist.id, () => ({ name })));
+  askNames(T('セットリストの名前を変更'), [{ label: T('名前'), value: setlist.name }], ([name]) => saveSetlist(setlist.id, () => ({ name })));
 }
 
 async function deleteSetlist() {
   const setlist = currentSetlist();
-  if (!confirm(`セットリスト「${setlist.name}」を削除しますか？ 中の曲は消えません。`)) return;
+  if (!confirm(T`セットリスト「${setlist.name}」を削除しますか？ 中の曲は消えません。`)) return;
   try { await api(`/setlists/${setlist.id}/delete`, { method: 'POST' }, '/api'); } catch (e) { alert(e.message); }
   library.setlist = '';
   await loadSetlists();
@@ -1786,7 +1807,7 @@ function openSongSetlists(song) {
         render(); // 保存された内容に合わせる
         $('setlists-checks').querySelectorAll('input')[library.setlists.findIndex(s => s.id === setlist.id)]?.focus();
       };
-      label.append(box, document.createTextNode(`${setlist.name}（${setlist.songs.length}曲）`));
+      label.append(box, document.createTextNode(T`${setlist.name}（${setlist.songs.length}曲）`));
       li.append(label);
       return li;
     }));
@@ -1814,7 +1835,7 @@ function openSongMenu(song, x, y) {
   closeSongMenu();
   songMenu.song = song;
   const menu = $('song-menu');
-  menu.setAttribute('aria-label', `「${song.title}」のメニュー`);
+  menu.setAttribute('aria-label', T`「${song.title}」のメニュー`);
   $('rename').disabled = song.status !== 'done' || !!song.syncing; // 分割中や同期の途中は、曲の情報がほかから書き換わる
   menu.hidden = false;
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
@@ -1848,7 +1869,7 @@ function renderSongs() {
   if (!list.length && songs.length) {
     const li = document.createElement('li');
     li.className = 'empty';
-    li.textContent = library.search ? '見つかりません。' : 'このセットリストにはまだ曲がありません。「すべての曲」で、曲の ⋯ の「セットリスト」から入れられます。';
+    li.textContent = library.search ? T('見つかりません。') : T('このセットリストにはまだ曲がありません。「すべての曲」で、曲の ⋯ の「セットリスト」から入れられます。');
     $('songs').replaceChildren(li);
     return;
   }
@@ -1857,11 +1878,11 @@ function renderSongs() {
     const title = document.createElement('b'), note = document.createElement('small');
     title.textContent = song.title;
     button.title = song.artist ? `${song.title} / ${song.artist}` : song.title;
-    const state = song.elsewhere && ['queued', 'processing'].includes(song.status) ? `${song.worker_name || '別のパソコン'}で分割中`
-      : song.syncing ? '同期を待っています'
-        : { queued: '順番待ち', processing: song.progress ? `分割中 ${song.progress}%`
-          : song.download_progress != null ? `モデルをダウンロード中 ${song.download_progress}%` : '分割の準備中…',
-          done: MODELS[song.model], error: song.cancelled ? '中止' : '失敗' }[song.status];
+    const state = song.elsewhere && ['queued', 'processing'].includes(song.status) ? T`${workerName(song)}で分割中`
+      : song.syncing ? T('同期を待っています')
+        : { queued: T('順番待ち'), processing: song.progress ? T`分割中 ${song.progress}%`
+          : song.download_progress != null ? T`モデルをダウンロード中 ${song.download_progress}%` : T('分割の準備中…'),
+          done: MODELS[song.model], error: song.cancelled ? T('中止|状態') : T('失敗') }[song.status];
     note.textContent = song.artist ? `${song.artist} · ${state}` : state;
     note.className = song.status;
     button.dataset.song = song.id;
@@ -1880,12 +1901,12 @@ function renderSongs() {
     tools.className = 'row-tools';
     if (setlist) { // セットリストの中での並べ替えと、外す操作
       for (const [tool, text, label, step, disabled] of [
-        ['up', '↑', '上へ', -1, index === 0], ['down', '↓', '下へ', 1, index === list.length - 1],
-        ['remove', '×', 'セットリストから外す', null, false]]) {
+        ['up', '↑', T('上へ'), -1, index === 0], ['down', '↓', T('下へ'), 1, index === list.length - 1],
+        ['remove', '×', T('セットリストから外す'), null, false]]) {
         const b = document.createElement('button');
         b.textContent = text;
         b.title = label;
-        b.setAttribute('aria-label', `「${song.title}」を${label}`);
+        b.setAttribute('aria-label', T`「${song.title}」を${label}`);
         b.dataset.tool = tool;
         b.dataset.for = song.id;
         b.disabled = disabled || !!library.search; // 絞り込み中は並びが分かりにくいので動かさない
@@ -1895,8 +1916,8 @@ function renderSongs() {
     }
     const more = document.createElement('button');
     more.textContent = '⋯';
-    more.title = 'この曲のメニュー（右クリックでも開けます）';
-    more.setAttribute('aria-label', `「${song.title}」のメニュー`);
+    more.title = T('この曲のメニュー（右クリックでも開けます）');
+    more.setAttribute('aria-label', T`「${song.title}」のメニュー`);
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-expanded', songMenu.song?.id === song.id);
     more.dataset.tool = 'more';
@@ -1930,24 +1951,24 @@ function render() {
   player.unload();
   $('mixer').hidden = true;
   if (notice) say(notice);
-  else if (!song && unavailable) say(unavailable, ['設定を開く', openSettings]);
-  else if (!song) say('曲を追加すると、楽器ごとに分割して再生できます。フォルダごとまとめて追加したり、ウィンドウにドロップして追加したりもできます。');
-  else if (song.status === 'done' && song.syncing) say('この曲は、ほかのパソコンからの同期が終わるのを待っています。同期が終わると開けます。');
+  else if (!song && unavailable) say(unavailable, [T('設定を開く'), openSettings]);
+  else if (!song) say(T('曲を追加すると、楽器ごとに分割して再生できます。フォルダごとまとめて追加したり、ウィンドウにドロップして追加したりもできます。'));
+  else if (song.status === 'done' && song.syncing) say(T('この曲は、ほかのパソコンからの同期が終わるのを待っています。同期が終わると開けます。'));
   else if (song.status === 'done') load(song);
   else if (song.elsewhere && ['queued', 'processing'].includes(song.status)) {
-    say(`「${song.title}」は、${song.worker_name || '別のパソコン'}で分割しています。終わると、同期されてここでも開けます。`);
+    say(T`「${song.title}」は、${workerName(song)}で分割しています。終わると、同期されてここでも開けます。`);
   }
-  else if (song.status === 'error') say(song.error, ['もう一度分割する', () => act(song.id, 'retry')], ['削除', () => remove(song)]);
-  else say(song.status === 'queued' ? '前の曲の分割が終わるのを待っています。'
-    : song.progress ? `「${song.title}」を分割しています… ${song.progress}%`
-      : song.download_progress != null ? `「最高音質」のモデル（約1.8GB）をダウンロードしています… ${song.download_progress}%　初回だけです。中止しても、次は続きから取ってきます。`
-      : '分割の準備をしています。初回はモデルをダウンロードするため時間がかかります。', ['中止', () => act(song.id, 'cancel?job=separate')], ['中止して削除', () => remove(song)]);
+  else if (song.status === 'error') say(serverText(song.error), [T('もう一度分割する'), () => act(song.id, 'retry')], [T('削除'), () => remove(song)]);
+  else say(song.status === 'queued' ? T('前の曲の分割が終わるのを待っています。')
+    : song.progress ? T`「${song.title}」を分割しています… ${song.progress}%`
+      : song.download_progress != null ? T`「最高音質」のモデル（約1.8GB）をダウンロードしています… ${song.download_progress}%　初回だけです。中止しても、次は続きから取ってきます。`
+      : T('分割の準備をしています。初回はモデルをダウンロードするため時間がかかります。'), [T('中止'), () => act(song.id, 'cancel?job=separate')], [T('中止して削除'), () => remove(song)]);
 }
 
 async function refresh() {
   try {
     const list = await api('');
-    unavailable = list.length ? null : (await api('/library', {}, '/api')).unavailable;
+    unavailable = list.length ? null : serverText((await api('/library', {}, '/api')).unavailable);
     songs = list;
     render(); syncBars(); syncChords(); syncLyrics(); syncTab(); syncSections(); syncMixer(); syncSetlists();
   } catch { /* 次回の更新で復帰する */ }
@@ -1957,17 +1978,17 @@ async function act(id, action) {
   await refresh();
 }
 async function remove(song) {
-  if (!confirm(`「${song.title}」と分割したステムを${WINDOWS ? 'ごみ箱' : 'ゴミ箱'}に入れますか？`)) return;
+  if (!confirm(T`「${song.title}」と分割したステムを${WINDOWS ? T('ごみ箱') : T('ゴミ箱')}に入れますか？`)) return;
   await act(song.id, 'delete');
   loadSetlists(); // セットリストからも外れる
 }
 
 /** 「最高音質」は、使えるパソコンでだけ選択肢に足す（WebKit は option の hidden を無視するので、あとから足す）。 */
 api('/models', {}, '/api').then(({ models }) => {
-  if (models.includes(BEST)) $('model').append(new Option('4パート（最高音質・約5倍の時間）', BEST));
+  if (models.includes(BEST)) $('model').append(new Option(T('4パート（最高音質・約5倍の時間）'), BEST));
 }).catch(() => { /* ほかの分け方は使える */ });
 $('model').onchange = () => setText('model-note', $('model').value === BEST
-  ? 'メモリを約11GB使うので、ほかの重いアプリは閉じてください。4分の曲で約3分かかります（M5 の Mac の場合）。初めて使うときは、モデル（約1.8GB）をダウンロードします。' : '');
+  ? T('メモリを約11GB使うので、ほかの重いアプリは閉じてください。4分の曲で約3分かかります（M5 の Mac の場合）。初めて使うときは、モデル（約1.8GB）をダウンロードします。') : '');
 
 const PROTECTED = /\.(m4p|aax?)$/i; // 著作権保護（DRM）付きの形式
 
@@ -1976,18 +1997,18 @@ async function addSongs(files) {
   const model = $('model').value, failed = [];
   let first = true;
   for (const [i, file] of files.entries()) {
-    notice = `「${file.name}」を追加しています…${files.length > 1 ? `（${i + 1} / ${files.length}）` : ''}`; render();
+    notice = T`「${file.name}」を追加しています…${files.length > 1 ? T`（${i + 1} / ${files.length}）` : ''}`; render();
     try {
       const song = await file.add(model);
       if (first) selected = song.id; // まとめて追加したときは、先に分割が始まる1曲目を選ぶ
       first = false;
-    } catch (e) { failed.push(`「${file.name}」: ${e.message}`); }
+    } catch (e) { failed.push(T`「${file.name}」: ${e.message}`); }
     notice = '';
   }
   await refresh();
-  if (failed.length) alert(`追加できなかったファイルがあります。\n\n${listSome(failed)}`);
+  if (failed.length) alert(T`追加できなかったファイルがあります。\n\n${listSome(failed)}`);
 }
-const listSome = lines => lines.slice(0, 10).join('\n') + (lines.length > 10 ? `\nほか${lines.length - 10}個` : '');
+const listSome = lines => lines.slice(0, 10).join('\n') + (lines.length > 10 ? T`\nほか${lines.length - 10}個` : '');
 const upload = file => ({ name: file.name, add: model => api(`?model=${model}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file }) });
 
 async function addFiles(files) {
@@ -1995,7 +2016,7 @@ async function addFiles(files) {
   // 著作権保護付きの形式は、送る前に知らせる（中身で見分けるものは、受け取ったあとにサーバーが断る）
   const locked = files.filter(f => PROTECTED.test(f.name));
   if (locked.length) {
-    alert(`次のファイルは著作権保護（DRM）付きなので、分割できません。CDから取り込んだ曲や、保護のない形式で購入した曲（iTunes Storeの.m4aなど）を使ってください。\n\n${listSome(locked.map(f => `「${f.name}」`))}`);
+    alert(T`次のファイルは著作権保護（DRM）付きなので、分割できません。CDから取り込んだ曲や、保護のない形式で購入した曲（iTunes Storeの.m4aなど）を使ってください。\n\n${listSome(locked.map(f => T`「${f.name}」`))}`);
   }
   await addSongs(files.filter(f => !PROTECTED.test(f.name)).map(upload));
 }
@@ -2021,9 +2042,9 @@ function folderSongs(paths) {
 /** フォルダの中の曲を、数を確かめてからまとめて追加する。files: [{ path, name, add(model) }] */
 async function addFolder(name, files) {
   const { songs: paths, locked } = folderSongs(files.map(f => f.path));
-  const note = locked ? `\n\n著作権保護（DRM）付きの${locked}個は、分割できないので追加しません。` : '';
-  if (!paths.length) return alert(`「${name}」の中に、追加できる曲がありません。${note}`);
-  if (!confirm(`「${name}」の中の${paths.length}曲を追加しますか？${paths.length > 1 ? '1曲ずつ順番に分割します。' : ''}${note}`) || !leaveTabEditor()) return;
+  const note = locked ? T`\n\n著作権保護（DRM）付きの${locked}個は、分割できないので追加しません。` : '';
+  if (!paths.length) return alert(T`「${name}」の中に、追加できる曲がありません。${note}`);
+  if (!confirm(T`「${name}」の中の${paths.length}曲を追加しますか？${paths.length > 1 ? T('1曲ずつ順番に分割します。') : ''}${note}`) || !leaveTabEditor()) return;
   const byPath = new Map(files.map(f => [f.path, f]));
   await addSongs(paths.map(p => byPath.get(p)));
 }
@@ -2039,7 +2060,7 @@ async function chooseFolder() {
         add: model => api('/add', { method: 'POST', body: JSON.stringify({ path, model }) }, '/api/folder'),
       })));
     }
-  } catch (e) { alert(`フォルダを開けませんでした: ${e.message}`); } finally { $('add-folder').disabled = false; }
+  } catch (e) { alert(T`フォルダを開けませんでした: ${e.message}`); } finally { $('add-folder').disabled = false; }
 }
 
 /** ドロップされたフォルダの中のファイルを、サブフォルダも含めて集める。 */
@@ -2063,7 +2084,7 @@ async function addDropped(transfer) {
   const folders = entries.filter(e => e.isDirectory), names = new Set(folders.map(f => f.name));
   await addFiles([...transfer.files].filter(f => !names.has(f.name)));
   for (const folder of folders) {
-    try { await addFolder(folder.name, await readFolder(folder)); } catch (e) { alert(`「${folder.name}」を開けませんでした: ${e.message}`); }
+    try { await addFolder(folder.name, await readFolder(folder)); } catch (e) { alert(T`「${folder.name}」を開けませんでした: ${e.message}`); }
   }
 }
 
@@ -2152,16 +2173,16 @@ function showStage() {
   if (!stage.open) return;
   const song = currentSong(), { list, at } = stageOrder(), ready = !!song && player.tracks.length > 0;
   const setlist = currentSetlist();
-  setText('stage-list', `${setlist ? `${setlist.name}　` : ''}${at >= 0 ? `${at + 1} / ${list.length}` : ''}`);
+  setText('stage-list', `${setlist ? T`${setlist.name}　` : ''}${at >= 0 ? `${at + 1} / ${list.length}` : ''}`);
   setText('stage-title', song?.title ?? '');
-  setText('stage-next', list[at + 1] ? `次: ${list[at + 1].title}` : 'これが最後の曲です');
-  setText('stage-clock', new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }));
+  setText('stage-next', list[at + 1] ? T`次: ${list[at + 1].title}` : T('これが最後の曲です'));
+  setText('stage-clock', new Date().toLocaleTimeString(ENGLISH ? 'en-US' : 'ja-JP', { hour: '2-digit', minute: '2-digit' }));
   setText('stage-time', ready ? `${clock(player.position)} / ${clock(player.duration)}` : '');
-  setText('stage-state', !ready ? '' : player.count ? `カウント ${player.count}` : player.playing ? '再生中' : '停止中');
-  setText('stage-play', player.playing ? '停止' : '再生');
+  setText('stage-state', !ready ? '' : player.count ? T`カウント ${player.count}` : player.playing ? T('再生中') : T('停止中'));
+  setText('stage-play', player.playing ? T('停止') : T('再生'));
   $('stage-prev').disabled = at <= 0;
   $('stage-following').disabled = at < 0 || at >= list.length - 1;
-  setText('stage-message', !song ? '曲を選んでください。' : !ready ? 'ステムを読み込んでいます…' : '');
+  setText('stage-message', !song ? T('曲を選んでください。') : !ready ? T('ステムを読み込んでいます…') : '');
 
   // コード: 今の小節は大きく、今のコードを目立たせる。後の3小節は小さく
   const { bar, upcoming } = ready ? stageBars() : {};
@@ -2182,7 +2203,7 @@ function showStage() {
       }));
     } else {
       $('stage-bar').replaceChildren(Object.assign(document.createElement('small'), {
-        textContent: ready ? (bars.list.length ? 'コードはまだありません' : '小節がわからない曲です') : '' }));
+        textContent: ready ? (bars.list.length ? T('コードはまだありません') : T('小節がわからない曲です')) : '' }));
       $('stage-upcoming').replaceChildren();
     }
   }
@@ -2223,20 +2244,20 @@ const exportFormat = () => document.querySelector('[name=export-format]:checked'
 // MIDI に入れられるもの。program は音色の番号（27: エレキギター、33: エレキベース、0: ピアノ。ドラムは標準のセット）。
 // field と path は、採譜の結果の、曲の情報のキーと API の名前（コードは採譜がいらない）
 const MIDI_PARTS = {
-  drums: { label: 'ドラム', name: 'Drums', program: 0, drums: true, field: 'drums', path: 'drums' },
-  bass: { label: 'ベース', name: 'Bass', program: 33, field: TAB_KINDS.bass.field, path: TAB_KINDS.bass.path },
-  guitar: { label: 'ギター', name: 'Guitar', program: 27, field: TAB_KINDS.guitar.field, path: TAB_KINDS.guitar.path },
-  chords: { label: 'コード', name: 'Chords', program: 0, held: true },
+  drums: { label: T('ドラム'), name: 'Drums', program: 0, drums: true, field: 'drums', path: 'drums' },
+  bass: { label: T('ベース'), name: 'Bass', program: 33, field: TAB_KINDS.bass.field, path: TAB_KINDS.bass.path },
+  guitar: { label: T('ギター'), name: 'Guitar', program: 27, field: TAB_KINDS.guitar.field, path: TAB_KINDS.guitar.path },
+  chords: { label: T('コード'), name: 'Chords', program: 0, held: true },
 };
 const chosenMidi = () => Object.keys(MIDI_PARTS).filter(part => $(`export-midi-${part}`).checked);
 
 /** 選んだ形式に合わせて、音と MIDI で違う項目を出し分ける。 */
 function showExportFormat() {
   const midi = exportFormat() === 'mid', audible = audibleTracks(), silent = player.tracks.filter(t => !audible.includes(t));
-  const names = tracks => tracks.map(t => STEMS[t.stem][0]).join('・');
-  setText('export-parts', midi ? '採譜した音符とコードを、小節とテンポを付けて保存します。ミュートや音量は関係しません。'
-    : !audible.length ? '鳴っているパートがありません。ミュートやソロを見直してください。'
-      : `${names(audible)}を、今の音量とパンで混ぜます。${silent.length ? `（${names(silent)}は入れません）` : ''}`);
+  const names = tracks => tracks.map(t => STEMS[t.stem][0]).join(T('・'));
+  setText('export-parts', midi ? T('採譜した音符とコードを、小節とテンポを付けて保存します。ミュートや音量は関係しません。')
+    : !audible.length ? T('鳴っているパートがありません。ミュートやソロを見直してください。')
+      : T`${names(audible)}を、今の音量とパンで混ぜます。${silent.length ? T`（${names(silent)}は入れません）` : ''}`);
   $('export-midi').hidden = !midi;
   $('export-click-row').hidden = midi;
   $('export-start').disabled = !!exporting || !(midi ? chosenMidi() : audible).length;
@@ -2249,18 +2270,18 @@ function openExport() {
     const usable = field ? song.stems.includes(part) : chords.lines.length > 0, ready = !field || song[field] === 'done';
     $(`export-midi-${part}`).disabled = !usable;
     $(`export-midi-${part}`).checked = usable && (ready || part !== 'guitar'); // ドラムとベースは、採譜していなくても入れる
-    setText(`export-midi-${part}-note`, !usable ? (field ? '（6パートで分けた曲だけ）' : '（コードがありません）') : ready ? '' : '（書き出すときに採譜します）');
+    setText(`export-midi-${part}-note`, !usable ? (field ? T('（6パートで分けた曲だけ）') : T('（コードがありません）')) : ready ? '' : T('（書き出すときに採譜します）'));
   }
   const loop = player.loop;
   $('export-loop').disabled = !loop;
   if (!loop) document.querySelector('[name=export-range][value=all]').checked = true;
-  setText('export-loop-text', loop ? `（${sectionRange(loop)}）` : '（区間を選んでいません）');
+  setText('export-loop-text', loop ? T`（${sectionRange(loop)}）` : T('（区間を選んでいません）'));
   const changed = player.rate !== 1 || player.key !== 0;
   $('export-tempo').disabled = !changed;
   $('export-tempo').checked = changed;
   setText('export-tempo-text', changed
-    ? `今の速度（${Math.round(player.rate * 100)}%）とキー（${player.key > 0 ? '+' : ''}${player.key}）で書き出す`
-    : '速度とキーは元のまま（変えていません）');
+    ? T`今の速度（${Math.round(player.rate * 100)}%）とキー（${player.key > 0 ? '+' : ''}${player.key}）で書き出す`
+    : T('速度とキーは元のまま（変えていません）'));
   $('export-click').disabled = !bars.list.length;
   $('export-click').checked = player.metronome && bars.list.length > 0;
   setText('export-progress', '');
@@ -2272,21 +2293,21 @@ function openExport() {
 /** 入れないパートがあれば、ファイル名に付ける「〇〇抜き」など。 */
 function mixName(audible) {
   const silent = player.tracks.filter(t => !audible.includes(t));
-  return !silent.length ? '' : audible.length === 1 ? `${STEMS[audible[0].stem][0]}のみ`
-    : `${silent.map(t => STEMS[t.stem][0]).join('・')}抜き`;
+  return !silent.length ? '' : audible.length === 1 ? T`${STEMS[audible[0].stem][0]}のみ`
+    : T`${silent.map(t => STEMS[t.stem][0]).join(T('・|抜き'))}抜き`;
 }
 
 /** MIDI に入れられるものの一部だけを選んだときに、ファイル名に付ける「ギター・コード」など。 */
 function midiName(chosen) {
   const all = Object.keys(MIDI_PARTS).filter(part => !$(`export-midi-${part}`).disabled);
-  return chosen.length < all.length ? chosen.map(part => MIDI_PARTS[part].label).join('・') : '';
+  return chosen.length < all.length ? chosen.map(part => MIDI_PARTS[part].label).join(T('・')) : '';
 }
 
 /** ファイル名（拡張子なし）。parts は、入れたパートの説明。 */
 function exportName(song, parts, rate, key, range) {
-  const extra = [parts, rate !== 1 ? `${Math.round(rate * 100)}%` : '', key ? `キー${key > 0 ? '+' : ''}${key}` : '',
+  const extra = [parts, rate !== 1 ? `${Math.round(rate * 100)}%` : '', key ? T`キー${key > 0 ? '+' : ''}${key}` : '',
     range ? sectionRange(range) : ''].filter(Boolean);
-  return `${song.title}${extra.length ? `（${extra.join('・')}）` : ''}`;
+  return `${song.title}${extra.length ? T`（${extra.join(T('・'))}）` : ''}`;
 }
 
 /** 鳴っているパートを再生と同じ音に混ぜ、WAV にする。やめたときは null。 */
@@ -2294,9 +2315,9 @@ async function makeMix(job, song, audible, { start, end, rate, key, click }, pro
   // 再生用の音はエンジン側へ渡してあるので、鳴っているパートだけ読み直す
   const stems = [];
   for (const [k, track] of audible.entries()) {
-    progress(`パートを読み込んでいます…（${k + 1} / ${audible.length}）`);
+    progress(T`パートを読み込んでいます…（${k + 1} / ${audible.length}）`);
     const res = await fetch(`/api/songs/${song.id}/stems/${track.stem}`);
-    if (!res.ok) throw new Error('ステムのファイルが見つかりません');
+    if (!res.ok) throw new Error(T('ステムのファイルが見つかりません'));
     const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
     if (job.cancelled) return null;
     stems.push({ l: toInt16(buffer.getChannelData(0)), r: toInt16(buffer.getChannelData(buffer.numberOfChannels - 1)),
@@ -2304,14 +2325,14 @@ async function makeMix(job, song, audible, { start, end, rate, key, click }, pro
   }
   const length = Math.max(...stems.map(s => s.l.length));
   const beats = click ? bars.list.flatMap(b => b.beats.map((at, i) => ({ at, number: i + 1 }))) : null;
-  progress('音を作っています… 0%');
+  progress(T('音を作っています… 0%'));
   const { l, r } = await new Promise((resolve, reject) => {
     const worker = job.worker = new Worker('render.js');
     worker.onmessage = ({ data }) => {
-      if (data.type === 'progress') progress(`音を作っています… ${data.percent}%`);
+      if (data.type === 'progress') progress(T`音を作っています… ${data.percent}%`);
       else { worker.terminate(); resolve(data); }
     };
-    worker.onerror = event => { worker.terminate(); reject(new Error(event.message || '音を作れませんでした')); };
+    worker.onerror = event => { worker.terminate(); reject(new Error(event.message || T('音を作れませんでした'))); };
     worker.postMessage({ stems, onsets: findOnsets(stems, length), length, rate, semitones: key, start, end, beats,
       clickVolume: Number($('click-volume').value) }, stems.flatMap(s => [s.l.buffer, s.r.buffer]));
   });
@@ -2325,10 +2346,10 @@ async function transcribePart(job, id, { label, field, path }, progress) {
   if (song()?.[field] === 'done') return;
   if (!working()) { await api(`/${id}/${path}`, { method: 'POST' }); await refresh(); }
   while (working() && !job.cancelled) {
-    progress(song()[field] === 'queued' ? `${label}の採譜の順番を待っています…` : `${label}の音を聞き取っています… ${song()[`${field}_progress`] ?? 0}%`);
+    progress(song()[field] === 'queued' ? T`${label}の採譜の順番を待っています…` : T`${label}の音を聞き取っています… ${song()[`${field}_progress`] ?? 0}%`);
     await new Promise(resolve => setTimeout(resolve, 300));
   }
-  if (!job.cancelled && song()?.[field] !== 'done') throw new Error(`${label}を採譜できませんでした${song()?.[`${field}_error`] ? `（${song()[`${field}_error`]}）` : ''}`);
+  if (!job.cancelled && song()?.[field] !== 'done') throw new Error(T`${label}を採譜できませんでした${song()?.[`${field}_error`] ? T`（${serverText(song()[`${field}_error`])}）` : ''}`);
 }
 
 /** 選んだパートとコードから、MIDI ファイルの中身を作る。やめたときは null。 */
@@ -2344,7 +2365,7 @@ async function makeMidi(job, song, chosen, { start, end, duration, rate, key }, 
     parts.push({ ...about, notes: about.field ? (await api(`/${song.id}/${about.path}`)).notes : harmony });
   }
   const file = midiFile({ parts, ...options });
-  if (!file) throw new Error('選んだ範囲に、MIDI にできる音がありません');
+  if (!file) throw new Error(T('選んだ範囲に、MIDI にできる音がありません'));
   return file;
 }
 
@@ -2363,19 +2384,19 @@ async function startExport(e) {
   try {
     const body = await (midi ? makeMidi(job, song, midi, how, progress) : makeMix(job, song, audible, how, progress));
     if (job.cancelled) return;
-    progress(`${midi ? 'MIDI' : format.toUpperCase()} にしています…`);
+    progress(T`${midi ? 'MIDI' : format.toUpperCase()} にしています…`);
     const res = await fetch(`/api/export?format=${format}&name=${encodeURIComponent(name)}&title=${encodeURIComponent(song.title)}`,
       { method: 'POST', headers: { 'X-Stem-Player': '1' }, body });
     if (job.cancelled) return;
-    if (!res.ok) throw new Error((await res.json()).error || '書き出せませんでした');
+    if (!res.ok) throw new Error(serverText((await res.json()).error) || T('書き出せませんでした'));
     if (res.headers.get('Content-Type')?.startsWith('application/json')) { // アプリの画面: 保存先を選んで保存した
       const data = await res.json();
-      progress(data.cancelled ? '保存をやめました。' : `保存しました: ${data.saved}`);
+      progress(data.cancelled ? T('保存をやめました。') : T`保存しました: ${data.saved}`);
     } else { // ブラウザで開いているとき: ダウンロードする
       const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: `${name}.${format}` });
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-      progress('書き出しました（ダウンロード）。');
+      progress(T('書き出しました（ダウンロード）。'));
     }
   } catch (error) {
     if (exporting === job) { setText('export-progress', ''); setText('export-error', error.message); }
@@ -2461,8 +2482,8 @@ function makeLyricRow({ text, label, gap }) {
 /** 譜面を作り、{ pages, scale } を返す。sizes の順に試して、はじめて1枚に収まった大きさにする。収まらなければ最初の大きさにする。 */
 function layoutSheet(rows, sizes) {
   const song = currentSong(), root = $('print-sheet');
-  const about = [songKeyText(chords.data?.key, player.key, chords.data?.key_edited), bars.bpm ? `約${Math.round(bars.bpm)} BPM` : ''];
-  if (!chords.data?.key && player.key) about[0] = `キー: 元から ${$('key-value').textContent}`;
+  const about = [songKeyText(chords.data?.key, player.key, chords.data?.key_edited), bars.bpm ? T`約${Math.round(bars.bpm)} BPM` : ''];
+  if (!chords.data?.key && player.key) about[0] = T`キー: 元から ${$('key-value').textContent}`;
   const makePage = first => {
     const head = first ? element('header', 'sheet-head', element('div', '', element('h1', '', song.title), song.artist || ''),
       element('div', 'sheet-about', ...about.filter(Boolean).map(text => element('span', '', text))))
@@ -2506,11 +2527,11 @@ function showSheet() {
   $('print-sections').checked = named;
   $('print-sections-row').hidden = !list.length;
   const { pages, scale } = layoutSheet(sheetRows({ show, lines: chords.lines, lyrics: sung, sections: named ? list : [] }), SHEET_SIZES[size]);
-  setText('print-pages', `A4 縦・${pages}枚${scale < 1 ? `（文字は標準の${Math.round(scale * 100)}%）` : ''}`);
+  setText('print-pages', T`A4 縦・${pages}枚${scale < 1 ? T`（文字は標準の${Math.round(scale * 100)}%）` : ''}`);
   setText('print-note', [
-    size === 'fit' && pages > 1 ? 'これ以上小さくすると読みにくいので、標準の大きさで分けました。' : '',
-    chords.lines.length && !hasLyrics ? '歌詞のない曲なので、コードだけを載せます。' : !chords.lines.length ? 'コードのない曲なので、歌詞だけを載せます。' : '',
-    content !== 'lyrics' && player.key ? `キーを変えているので（${$('key-value').textContent}）、変えたキーのコード名で載せます。` : '',
+    size === 'fit' && pages > 1 ? T('これ以上小さくすると読みにくいので、標準の大きさで分けました。') : '',
+    chords.lines.length && !hasLyrics ? T('歌詞のない曲なので、コードだけを載せます。') : !chords.lines.length ? T('コードのない曲なので、歌詞だけを載せます。') : '',
+    content !== 'lyrics' && player.key ? T`キーを変えているので（${$('key-value').textContent}）、変えたキーのコード名で載せます。` : '',
   ].filter(Boolean).join(''));
   $('print-preview').replaceChildren(...[...$('print-sheet').children].map(page => element('div', 'paper', page.cloneNode(true))));
   $('print-preview').style.setProperty('--size', scale);
@@ -2539,7 +2560,7 @@ function changeSheet(change) {
 /** 印刷の画面を出すか、PDF に保存する（path は /print か /pdf）。題名は、印刷の画面から PDF に保存するときのファイル名になる。 */
 async function printSheet(path) {
   const { title } = currentSong(), content = $('print-show').value;
-  const name = `${title}${player.key && content !== 'lyrics' ? `（キー${$('key-value').textContent}）` : ''}`;
+  const name = `${title}${player.key && content !== 'lyrics' ? T`（キー${$('key-value').textContent}）` : ''}`;
   setText('print-error', '');
   $('print-start').disabled = $('print-pdf').disabled = true;
   document.title = name;
@@ -2563,7 +2584,7 @@ function closePrint() {
 
 async function load(song) {
   const key = shown;
-  say('ステムを読み込んでいます…');
+  say(T('ステムを読み込んでいます…'));
   const stems = [];
   let saved = null, mixerError = '';
   try {
@@ -2572,13 +2593,13 @@ async function load(song) {
     try { ({ mixer: saved, error: mixerError = '' } = await api(`/${song.id}/mixer`)); } catch { /* 初期値で開く */ }
     for (const stem of song.stems) { // 1つずつ展開し、メモリの山を小さくする
       const res = await fetch(`/api/songs/${song.id}/stems/${stem}`);
-      if (!res.ok) throw new Error('ステムのファイルが見つかりません');
+      if (!res.ok) throw new Error(T('ステムのファイルが見つかりません'));
       const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
       if (shown !== key) return; // 読み込み中に別の曲が選ばれた
       stems.push({ l: toInt16(buffer.getChannelData(0)), r: toInt16(buffer.getChannelData(buffer.numberOfChannels - 1)) });
     }
   } catch (e) {
-    if (shown === key) say(`読み込めませんでした: ${e.message}`, ['削除', () => remove(song)]);
+    if (shown === key) say(T`読み込めませんでした: ${e.message}`, [T('削除'), () => remove(song)]);
     return;
   }
   $('message').replaceChildren();
@@ -2596,7 +2617,7 @@ async function load(song) {
   $('mixer').hidden = false;
   restoreMixer(saved);
   mixer.song = { id: song.id, saved: mixerState(), sent: mixerState() }; // ここから先の変更を保存する
-  showMixerError(mixer.song, mixerError);
+  showMixerError(mixer.song, serverText(mixerError));
   bars.songId = null;
   syncBars();
   chords.songId = null;
@@ -2715,13 +2736,13 @@ function makeTrack(stem, peaks, songId) {
   const lane = document.createElement('div');
   lane.className = 'lane';
   lane.style.setProperty('--c', color);
-  lane.innerHTML = `<div class="strip"><div class="lane-head" title="ドラッグで並べ替え">
-    <button class="grip" aria-label="${label}を並べ替え（上下の矢印キーで移動）" title="ドラッグで並べ替え（↑↓ キーでも動かせます）"></button><strong>${label}</strong>
-    <button class="toggle mute" aria-pressed="false" aria-label="${label}をミュート" title="ミュート">M</button>
-    <button class="toggle solo" aria-pressed="false" aria-label="${label}をソロ" title="ソロ">S</button></div>
-    <input class="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="${label}の音量" title="音量。ダブルクリックで元に戻す">
-    <div class="pan"><input type="range" min="-1" max="1" step="0.05" value="0" aria-label="${label}のパン" title="パン（左右の位置）。ダブルクリックで中央に戻す">
-    <button class="pan-value" title="クリックで中央に戻す">C</button></div></div>
+  lane.innerHTML = `<div class="strip"><div class="lane-head" title="${T('ドラッグで並べ替え')}">
+    <button class="grip" aria-label="${T`${label}を並べ替え（上下の矢印キーで移動）`}" title="${T('ドラッグで並べ替え（↑↓ キーでも動かせます）')}"></button><strong>${label}</strong>
+    <button class="toggle mute" aria-pressed="false" aria-label="${T`${label}をミュート`}" title="${T('ミュート')}">M</button>
+    <button class="toggle solo" aria-pressed="false" aria-label="${T`${label}をソロ`}" title="${T('ソロ')}">S</button></div>
+    <input class="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="${T`${label}の音量`}" title="${T('音量。ダブルクリックで元に戻す')}">
+    <div class="pan"><input type="range" min="-1" max="1" step="0.05" value="0" aria-label="${T`${label}のパン`}" title="${T('パン（左右の位置）。ダブルクリックで中央に戻す')}">
+    <button class="pan-value" title="${T('クリックで中央に戻す')}">C</button></div></div>
     <div class="wave"><canvas></canvas></div>`;
   const track = { stem, peaks, lane, color, volume: 1, pan: 0, mute: false, solo: false };
   for (const kind of ['mute', 'solo']) {
@@ -2797,9 +2818,9 @@ function frame() {
     if (bars.list.length) {
       const now = player.position, bar = barAt(now);
       setText('bar', bar ? String(bar.number) : '–');
-      setText('beat', player.count ? `カウント ${player.count}` : bar ? `${bar.beats.findLastIndex(t => t <= now + 0.005) + 1}拍目` : '');
+      setText('beat', player.count ? T`カウント ${player.count}` : bar ? T`${bar.beats.findLastIndex(t => t <= now + 0.005) + 1}拍目` : '');
     }
-    setText('play', player.playing ? '一時停止' : '再生'); // 画面にはアイコンで出し、文字は読み上げに使う
+    setText('play', player.playing ? T('一時停止') : T('再生')); // 画面にはアイコンで出し、文字は読み上げに使う
     $('play').classList.toggle('playing', player.playing);
     showChords();
     showLyrics();
@@ -2874,7 +2895,7 @@ $('chord-edit').onclick = openChordEdit;
 $('chord-form').onsubmit = e => { e.preventDefault(); saveChord('set'); };
 $('chord-reset').onclick = () => saveChord('reset');
 $('chord-cancel').onclick = () => $('chord-dialog').close();
-for (const [label, minor] of [['メジャー', 0], ['マイナー', 1]]) {
+for (const [label, minor] of [[T('メジャー'), 0], [T('マイナー'), 1]]) {
   const group = Object.assign(document.createElement('optgroup'), { label });
   for (let root = 0; root < 12; root++) group.append(new Option(songKeyName({ root, minor: !!minor }), `${root}:${minor}`));
   $('song-key-select').append(group);
@@ -2953,6 +2974,7 @@ $('settings-update').onchange = async () => {
   try { await updateAction('enable', { on: $('settings-update').checked }); } catch (e) { setText('settings-error', e.message); }
   syncUpdate();
 };
+$('settings-language').onchange = () => changeLanguage($('settings-language').value);
 $('settings-cancel').onclick = () => $('settings-dialog').close();
 $('share-open').onclick = openShare;
 $('share-about').onclick = () => api('/about', { method: 'POST' }, '/api/share').catch(e => setText('settings-error', e.message));
@@ -2984,7 +3006,7 @@ $('setlist-rename').onclick = renameSetlist;
 $('setlist-delete').onclick = deleteSetlist;
 $('search').oninput = () => { library.search = $('search').value; renderSongs(); };
 $('sort').onchange = () => { library.sort = $('sort').value; renderSongs(); };
-if (WINDOWS) $('reveal').textContent = 'エクスプローラーで表示';
+if (WINDOWS) $('reveal').textContent = T('エクスプローラーで表示');
 $('add').onclick = () => $('file').click();
 $('file').onchange = e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 $('add-folder').onclick = chooseFolder;
@@ -3050,9 +3072,9 @@ const MENU = {
   'set-first': press('set-first'), 'reset-bars': press('reset-bars'), 'chord-edit': press('chord-edit'),
   transcribe: { can: () => canPress('transcribe') || canPress('lyrics-retry'), run: transcribe },
   'lyrics-edit': { can: () => canPress('lyrics-toggle') && !!lyrics.data, run: () => { openLyrics(); editLyrics(); } },
-  'tab-start': { can: () => ['tab-start', 'tab-retry', 'tab-redo'].some(canPress), run: startTab, title: () => canPress('tab-redo') ? '採譜し直す…' : '採譜する' },
+  'tab-start': { can: () => ['tab-start', 'tab-retry', 'tab-redo'].some(canPress), run: startTab, title: () => canPress('tab-redo') ? T('採譜し直す…') : T('採譜する|メニュー') },
   'tab-edit': press('tab-edit'),
-  play: { ...playing(() => player.toggle()), title: () => player.playing ? '一時停止' : '再生' },
+  play: { ...playing(() => player.toggle()), title: () => player.playing ? T('一時停止') : T('再生') },
   rewind: playing(() => player.back(0)),
   'bar-back': playing(() => moveBar(-1)), 'bar-forward': playing(() => moveBar(1)),
   back: playing(() => player.back(player.position - 5)), forward: playing(() => player.seek(player.position + 5)),
@@ -3119,6 +3141,10 @@ function connectMenu(keys = {}) {
   }, 200);
 }
 
+try { // 言語を変えて、読み込み直したとき
+  selected = sessionStorage.getItem('reopen');
+  sessionStorage.removeItem('reopen');
+} catch { /* 選び直してもらう */ }
 refresh();
 loadSetlists();
 showLibraryPlace();

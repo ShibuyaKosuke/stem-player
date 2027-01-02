@@ -20,6 +20,7 @@ OUT = Path(sys.argv[1])
 WORK = Path(tempfile.mkdtemp())
 os.environ["STEM_PLAYER_SETTINGS"] = str(WORK / "settings.json")
 import fixture  # noqa: E402
+import language  # noqa: E402
 import separator  # noqa: E402
 
 separator.LIBRARY = WORK / "library"
@@ -148,6 +149,7 @@ def main():
     import webview
     faulthandler.dump_traceback_later(120, exit=True)  # 止まったら、どこで待っているかを出して終える
     OUT.mkdir(parents=True, exist_ok=True)
+    language.system = lambda: "ja"  # 動かすパソコンの言葉によらない
     app.library = separator.Library()
     app.reveal_file = lambda path: None
     server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)

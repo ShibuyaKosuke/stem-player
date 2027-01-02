@@ -23,6 +23,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17134
 DisableProgramGroupPage=yes
 DisableDirPage=auto
+ShowLanguageDialog=no
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
@@ -31,7 +32,13 @@ LZMAUseSeparateProcess=yes
 AppMutex=StemPlayer.App
 
 [Languages]
+; Windows の表示の言語に合わせる。日本語でなければ、先に書いた英語になる
+Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
+
+[CustomMessages]
+english.NoWebView2=Stem Player needs the Microsoft Edge WebView2 Runtime to show its window, and it isn’t installed on this PC.%n%nDownload it from Microsoft now? Install it before you start Stem Player.
+japanese.NoWebView2=画面の表示に必要な Microsoft Edge WebView2 ランタイムが入っていません。%nMicrosoft のサイトからダウンロードしますか？（入れてから Stem Player を起動してください）
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
@@ -72,7 +79,6 @@ var
   Code: Integer;
 begin
   if (CurStep = ssPostInstall) and not HasWebView2 then
-    if SuppressibleMsgBox('画面の表示に必要な Microsoft Edge WebView2 ランタイムが入っていません。' + #13#10 +
-        'Microsoft のサイトからダウンロードしますか？（入れてから Stem Player を起動してください）', mbConfirmation, MB_YESNO, IDNO) = IDYES then
+    if SuppressibleMsgBox(CustomMessage('NoWebView2'), mbConfirmation, MB_YESNO, IDNO) = IDYES then
       ShellExec('open', 'https://go.microsoft.com/fwlink/p/?LinkId=2124703', '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;

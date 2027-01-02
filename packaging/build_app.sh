@@ -56,9 +56,9 @@ echo "== ライセンスの一覧を作る"
 cp LICENSE "$RESOURCES/LICENSE.txt"
 
 echo "== アプリのファイルを入れる"
-cp app.py separator.py fission.py share.py beats.py chords.py lyrics.py tab.py drums.py paper.py updates.py macmenu.py "$RESOURCES/app/"
+cp app.py separator.py fission.py share.py beats.py chords.py lyrics.py tab.py drums.py paper.py updates.py language.py macmenu.py "$RESOURCES/app/"
 cp -R web models icon "$RESOURCES/app/"
-mkdir -p "$RESOURCES/python/bin/ja.lproj"  # macOS が出す言葉（「取り消す」など）を日本語にする
+mkdir -p "$RESOURCES/python/bin/"{ja,en}.lproj  # macOS が出す言葉（「取り消す」など）を、日本語か英語にする
 cp icon/icon.icns "$RESOURCES/AppIcon.icns"
 "$PYTHON" -m compileall -q "$RESOURCES/app"
 

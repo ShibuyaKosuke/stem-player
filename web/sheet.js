@@ -34,7 +34,7 @@ function scoreRows(lines, lyrics, sections) {
   }
   for (const { start, name } of sections) {
     const { row, col } = places[Math.max(0, places.findLastIndex(bar => bar.start <= start + 0.02))];
-    put(rows[row].labels, col, { text: name }, last => { last.text += `・${name}`; });
+    put(rows[row].labels, col, { text: name }, last => { last.text += T`・${name}`; });
   }
   for (const { words } of rows) {
     let at = 0;
@@ -54,7 +54,7 @@ function lyricRows(lyrics, sections) {
   for (const { start, end, name } of sections) {
     const i = lyrics.findIndex(line => line.start >= start - SECTION_LEAD);
     if (i < 0 || lyrics[i].start >= end - SECTION_LEAD) continue; // 歌のない区間
-    rows[i].label += (rows[i].label ? '・' : '') + name;
+    rows[i].label += (rows[i].label ? T('・') : '') + name;
     rows[i].gap = i > 0;
   }
   return rows;

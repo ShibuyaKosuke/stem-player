@@ -10,8 +10,10 @@ from urllib.parse import quote
 
 import AppKit
 from AppKit import NSMenu, NSMenuItem
-from Foundation import NSBundle, NSObject, NSUserDefaults
+from Foundation import NSArgumentDomain, NSBundle, NSObject, NSUserDefaults
 from PyObjCTools import AppHelper
+
+import language
 
 CMD, SHIFT = AppKit.NSEventModifierFlagCommand, AppKit.NSEventModifierFlagShift
 ALT, CTRL = AppKit.NSEventModifierFlagOption, AppKit.NSEventModifierFlagControl
@@ -19,6 +21,7 @@ LEFT, RIGHT, HOME = "\uf702", "\uf703", "\uf729"
 SITE = "https://github.com/ShibuyaKosuke/stem-player"
 LINE = None
 
+# 名前は日本語で書き、英語のときは出すときに置き換える（language.menu）
 # (名前, 画面に渡す番号, キー, 修飾キー)。番号が「:」で終わるものは macOS が行う操作、https で始まるものはブラウザで開く
 MENUS = [
     ("ファイル", [
@@ -167,15 +170,17 @@ class MenuTarget(NSObject):
         """「保存した区間」の中身を、今の曲のものにする。"""
         menu.removeAllItems()
         for i, section in enumerate(_sections):
-            item = _item(self, (str(section["name"]), f"section:{i}", str(i + 1) if i < 9 else "", 0))
+            item = _item(self, ("", f"section:{i}", str(i + 1) if i < 9 else "", 0))
+            item.setTitle_(str(section["name"]))
             item.setState_(1 if section.get("on") else 0)
             menu.addItem_(item)
         if not _sections:
-            menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("保存した区間はありません", None, ""))
+            menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(language.menu("保存した区間はありません"), None, ""))
 
 
 def _item(target, spec):
     title, name, key, mask = (*spec, "", 0)[:4] if len(spec) == 2 else spec
+    title = language.menu(title)
     if name.endswith(":"):
         item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, name, key)
     else:
@@ -192,7 +197,7 @@ def _menu(target, title, specs):
         if spec is LINE:
             menu.addItem_(NSMenuItem.separatorItem())
         elif isinstance(spec[1], list):
-            sub = _menu(target, spec[0], spec[1])
+            sub = _menu(target, language.menu(spec[0]), spec[1])
             if not spec[1]:
                 sub.setDelegate_(target)
             _attach(menu, sub)
@@ -211,9 +216,9 @@ def _attach(menu, sub):
 def build(target):
     bar = NSMenu.alloc().initWithTitle_("")
     app = _attach(bar, NSMenu.alloc().initWithTitle_("Stem Player"))
-    about = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Stem Player について", "about:", "")
+    about = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(language.menu("Stem Player について"), "about:", "")
     about.setTarget_(target)
-    services = NSMenu.alloc().initWithTitle_("サービス")
+    services = NSMenu.alloc().initWithTitle_(language.menu("サービス"))
     for entry in (about, LINE, ("設定…", "settings", ",", CMD), LINE, services, LINE,
                   ("Stem Player を隠す", "hide:", "h", CMD), ("ほかを隠す", "hideOtherApplications:", "h", CMD | ALT),
                   ("すべてを表示", "unhideAllApplications:"), LINE, ("Stem Player を終了", "terminate:", "q", CMD)):
@@ -225,7 +230,7 @@ def build(target):
             app.addItem_(entry if entry is about else _item(target, entry))
     AppKit.NSApp.setServicesMenu_(services)
     for title, specs in MENUS:
-        menu = _attach(bar, _menu(target, title, specs))
+        menu = _attach(bar, _menu(target, language.menu(title, "menubar"), specs))
         if title == "ウインドウ":
             AppKit.NSApp.setWindowsMenu_(menu)
         elif title == "ヘルプ":
@@ -236,13 +241,24 @@ def build(target):
 def prepare():
     """ウィンドウを作る前に呼ぶ。メニューバーの名前を Python ではなく Stem Player にし、自動で足される項目を減らす。
 
-    macOS が出す言葉（「取り消す」やファイルを選ぶ画面など）は、Python の隣の ja.lproj があると日本語になる
-    （make_app.sh と packaging/build_app.sh が作る）。
+    macOS が出す言葉（「取り消す」やファイルを選ぶ画面など）は、Python の隣に ja.lproj と en.lproj があると、そのどちらかになる
+    （make_app.sh と packaging/build_app.sh が作る）。設定で言葉を選んでいれば、それに合わせる。起動している間は変わらない。
     """
+    language.system()  # 下で変える前に調べておく
+    if language.choice() != "auto":  # この起動の間だけ。利用者の設定には書かない
+        defaults = NSUserDefaults.standardUserDefaults()
+        given = dict(defaults.volatileDomainForName_(NSArgumentDomain) or {})
+        defaults.setVolatileDomain_forName_({**given, "AppleLanguages": [language.current()]}, NSArgumentDomain)
     NSBundle.mainBundle().infoDictionary()["CFBundleName"] = "Stem Player"
     NSUserDefaults.standardUserDefaults().registerDefaults_({
         "NSDisabledDictationMenuItem": True, "NSDisabledCharacterPaletteMenuItem": True})
     AppKit.NSWindow.setAllowsAutomaticWindowTabbing_(False)
+
+
+def rebuild():
+    """言葉を変えたときに、メニューバーを作り直す（どのスレッドから呼んでもよい）。"""
+    if _target:
+        AppHelper.callAfter(lambda: AppKit.NSApp.setMainMenu_(build(_target)))
 
 
 def install(window, version, on_quit):

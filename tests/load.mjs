@@ -13,9 +13,13 @@ export function load(name, { params = [], footer = '', prefix = '', suffix = '' 
     { filename: fileURLToPath(url) });
 }
 
-/** module.exports で公開しているスクリプト（chords.js・tabedit.js）を読み込む。 */
-export function loadModule(name) {
-  const module = { exports: {} };
-  load(name, { params: ['module'] })(module);
-  return module.exports;
+/** module.exports で公開しているスクリプト（chords.js・tabedit.js）を読み込む。
+    画面では先に読み込む i18n.js の T も渡す。words は LANGUAGE（language.py が作るもの。なければ日本語）。 */
+export function loadModule(name, words = { lang: 'ja' }) {
+  const run = (name, T) => {
+    const module = { exports: {} };
+    load(name, { params: ['module', 'LANGUAGE', ...(T ? ['T'] : [])] })(module, words, T);
+    return module.exports;
+  };
+  return name === 'i18n.js' ? run(name) : run(name, run('i18n.js').T);
 }

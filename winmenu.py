@@ -12,9 +12,12 @@ import webbrowser
 from threading import Thread
 from urllib.parse import quote
 
+import language
+
 SITE = "https://github.com/ShibuyaKosuke/stem-player"
 LINE = None
 
+# 名前は日本語で書き、英語のときは出すときに置き換える（language.menu）。& のあとは、Alt と一緒に押すキー
 # (名前, 画面に渡す番号, キー)。番号が「window:」で始まるものはウインドウの操作、https で始まるものはブラウザで開く
 MENUS = [
     ("ファイル(&F)", [
@@ -164,7 +167,7 @@ def window_action(action):
         _window.destroy()
     else:
         form.Invoke(_action(lambda: _forms().MessageBox.Show(
-            form, f"Stem Player {_version}\n\nMIT License © Kosuke Shibuya", "Stem Player について")))
+            form, f"Stem Player {_version}\n\nMIT License © Kosuke Shibuya", language.menu("Stem Player について"))))
 
 
 def _forms():
@@ -205,18 +208,20 @@ def _fill_sections(WinForms, menu):
     """「保存した区間」の中身を、今の曲のものにする。"""
     menu.DropDownItems.Clear()
     for i, section in enumerate(_sections):
-        item = _item(WinForms, (str(section["name"]), f"section:{i}", str(i + 1) if i < 9 else ""))
+        item = _item(WinForms, ("", f"section:{i}", str(i + 1) if i < 9 else ""))
+        item.Text = str(section["name"])
         item.Checked = bool(section.get("on"))
         item.Enabled = bool(_state.get("section", {}).get("can"))
         menu.DropDownItems.Add(item)
     if not _sections:
-        empty = WinForms.ToolStripMenuItem("保存した区間はありません")
+        empty = WinForms.ToolStripMenuItem(language.menu("保存した区間はありません"))
         empty.Enabled = False
         menu.DropDownItems.Add(empty)
 
 
 def _item(WinForms, spec):
     title, name, key = (*spec, "")[:3]
+    title = language.menu(title)
     item = WinForms.ToolStripMenuItem(title)
     item.Tag = name
     item.AccessibleName = title  # 画面が名前を変えたあと、元に戻すため
@@ -227,7 +232,7 @@ def _item(WinForms, spec):
 
 
 def _menu(WinForms, title, specs):
-    menu = WinForms.ToolStripMenuItem(title)
+    menu = WinForms.ToolStripMenuItem(language.menu(title))
     for spec in specs:
         if spec is LINE:
             menu.DropDownItems.Add(WinForms.ToolStripSeparator())
@@ -256,10 +261,21 @@ def install(window, version):
     """メニューバーを付ける（ウィンドウが開いてから、どのスレッドから呼んでもよい）。"""
     global _window, _version
     _window, _version = window, version
+    rebuild()
+
+
+def rebuild():
+    """メニューバーを作って付ける。前のものがあれば外す（言葉を変えたとき）。"""
+    if not _window:
+        return
 
     def setup():
         form = _form()
-        strip = build()
+        strip, old = build(), form.MainMenuStrip
+        if old:
+            strip.Visible = old.Visible  # 全画面のあいだは、しまってある
+            form.Controls.Remove(old)
+            old.Dispose()
         form.Controls.Add(strip)  # あとに足したものが先に場所を取るので、WebView2 の上に付く
         form.MainMenuStrip = strip
 

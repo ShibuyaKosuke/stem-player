@@ -86,7 +86,7 @@ function fitLyrics(text, heardLines, duration) {
     return chars.map((char, index) => ({ char, line, index, step, time: line.start + index * step }));
   });
   const all = lines.flatMap(l => l.chars);
-  if (all.length * heard.length > MAX_FIT) throw new Error('歌詞が長すぎます');
+  if (all.length * heard.length > MAX_FIT) throw new Error(T('歌詞が長すぎます'));
   const match = alignChars(all, heard.map(h => h.char));
   let at = 0, matched = 0, previous = 0;
   for (const line of lines) {
