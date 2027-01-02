@@ -141,11 +141,13 @@ class MacTest(unittest.TestCase):
     def test_menu_and_system_words(self):
         english = [["Stem Player", "File", "Edit", "Song", "Playback", "View", "Window", "Help"], ["Play", "Back to Start"]]
         japanese = [["Stem Player", "ファイル", "編集", "曲", "再生", "表示", "ウインドウ", "ヘルプ"], ["再生", "先頭に戻る"]]
-        for lang, first, panel, second in (("en", english, "Open", japanese), ("ja", japanese, "開く", english)):
+        # 最後は「パソコンの言語に合わせる」で、macOS の優先する言語がフランス語、日本語の順のとき。画面も macOS の言葉も英語
+        for lang, first, panel, second, *args in (("en", english, "Open", japanese), ("ja", japanese, "開く", english),
+                                                  ("auto", english, "Open", japanese, "-AppleLanguages", "(fr,ja)")):
             with self.subTest(lang), tempfile.TemporaryDirectory() as tmp:
                 settings = Path(tmp) / "settings.json"
                 settings.write_text(json.dumps({"language": lang}), encoding="utf-8")
-                result = subprocess.run([sys.executable, "-c", MAC, str(ROOT)], capture_output=True, text=True, timeout=120,
+                result = subprocess.run([sys.executable, "-c", MAC, str(ROOT), *args], capture_output=True, text=True, timeout=120,
                                         env={**os.environ, "STEM_PLAYER_SETTINGS": str(settings)})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout.splitlines()[-1]), [first, panel, second])

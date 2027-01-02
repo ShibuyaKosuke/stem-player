@@ -1474,7 +1474,7 @@ function makeRuler() {
 
 /* ---------- 曲リスト ---------- */
 let unavailable = null; // ライブラリの場所を使えないとき（外付けディスクを外したなど）の説明
-let songs = [], selected = null, shown = null, listed = null, notice = '';
+let songs = [], selected = null, shown = null, listed = null, notice = '', adding = 0; // adding: フォルダを調べている間も含む、追加の途中の数
 
 /* ---------- 曲の整理（検索・並べ替え・セットリスト） ---------- */
 const library = { setlists: [], setlist: '', search: '', sort: 'new' }; // setlist: 表示中のセットリストのid（''ならすべての曲）
@@ -1694,12 +1694,18 @@ async function openSettings() {
 
 /** 画面の言語を変える。画面を読み込み直すので、開いている曲を開き直す。 */
 async function changeLanguage(language) {
+  $('settings-language').disabled = true; // 保存を待つ間に選び直すと、どちらが残るか決まらない
   try {
-    if (notice) throw new Error(T('曲を追加しています。終わってから変えてください'));
-    if (!leaveTabEditor()) throw new Error('');
+    if (adding) throw new Error(T('曲を追加しています。終わってから変えてください'));
+    // 直している途中のタブ譜は、読み込み直すまで残す（言語を保存できなければ、続けて直せる）
+    if (tabChanged() && !confirm(T('直したタブ譜を保存せずにやめますか？'))) throw new Error('');
+    saveMixer();
+    await mixer.queue;
+    if (mixer.song && mixerState() !== mixer.song.saved) throw new Error(T('音量や速度の変更を、まだ保存できていません。少し待ってから変えてください'));
     await api('/settings/language', { method: 'POST', body: JSON.stringify({ language }) }, '/api');
   } catch (e) {
     $('settings-language').value = settingsInfo.language;
+    $('settings-language').disabled = false;
     setText('settings-error', e.message);
     return;
   }
@@ -1714,7 +1720,7 @@ async function changeLibrary(path) {
   if (!confirm(move ? T`ライブラリを「${path}」にして、今の${settingsInfo.songs}曲を移します。曲が多いと時間がかかります。よろしいですか？`
     : T`ライブラリを「${path}」にします。今の曲は元の場所に残ります。よろしいですか？`)) return;
   setText('settings-error', move ? T('移しています…（閉じずにお待ちください）') : '');
-  $('settings-apply').disabled = true;
+  $('settings-apply').disabled = $('settings-language').disabled = true;
   try {
     const result = await api('/settings/library', { method: 'POST', body: JSON.stringify({ path, move }) }, '/api');
     $('settings-dialog').close();
@@ -1726,7 +1732,7 @@ async function changeLibrary(path) {
     const kept = result.kept ? T`${result.kept}曲は、新しい場所に同じ曲があるため移していません（元の場所に残っています）。` : '';
     if (result.moved || kept) alert([result.moved ? T`${result.moved}曲を移しました。` : '', kept].filter(Boolean).join('\n'));
   } catch (e) { setText('settings-error', e.message); }
-  $('settings-apply').disabled = false;
+  $('settings-apply').disabled = $('settings-language').disabled = false;
 }
 
 /** 名前を入れる画面。fieldsは [{ label, value }]（1つか2つ）。保存なら値の配列、キャンセルならnullを返す。 */
@@ -1996,6 +2002,7 @@ const PROTECTED = /\.(m4p|aax?)$/i; // 著作権保護（DRM）付きの形式
 async function addSongs(files) {
   const model = $('model').value, failed = [];
   let first = true;
+  adding += 1;
   for (const [i, file] of files.entries()) {
     notice = T`「${file.name}」を追加しています…${files.length > 1 ? T`（${i + 1} / ${files.length}）` : ''}`; render();
     try {
@@ -2005,6 +2012,7 @@ async function addSongs(files) {
     } catch (e) { failed.push(T`「${file.name}」: ${e.message}`); }
     notice = '';
   }
+  adding -= 1;
   await refresh();
   if (failed.length) alert(T`追加できなかったファイルがあります。\n\n${listSome(failed)}`);
 }
@@ -2051,6 +2059,7 @@ async function addFolder(name, files) {
 
 async function chooseFolder() {
   $('add-folder').disabled = true;
+  adding += 1;
   try {
     const { can_choose: native, folder } = await api('/choose', { method: 'POST' }, '/api/folder');
     if (!native) return $('folder').click(); // ブラウザで開いているとき
@@ -2060,7 +2069,7 @@ async function chooseFolder() {
         add: model => api('/add', { method: 'POST', body: JSON.stringify({ path, model }) }, '/api/folder'),
       })));
     }
-  } catch (e) { alert(T`フォルダを開けませんでした: ${e.message}`); } finally { $('add-folder').disabled = false; }
+  } catch (e) { alert(T`フォルダを開けませんでした: ${e.message}`); } finally { $('add-folder').disabled = false; adding -= 1; }
 }
 
 /** ドロップされたフォルダの中のファイルを、サブフォルダも含めて集める。 */
@@ -2082,10 +2091,13 @@ async function addDropped(transfer) {
   // どちらもドロップの処理が終わると読めなくなるので、待つ前に取り出す
   const entries = [...transfer.items].map(item => item.webkitGetAsEntry?.()).filter(Boolean);
   const folders = entries.filter(e => e.isDirectory), names = new Set(folders.map(f => f.name));
-  await addFiles([...transfer.files].filter(f => !names.has(f.name)));
-  for (const folder of folders) {
-    try { await addFolder(folder.name, await readFolder(folder)); } catch (e) { alert(T`「${folder.name}」を開けませんでした: ${e.message}`); }
-  }
+  adding += 1;
+  try {
+    await addFiles([...transfer.files].filter(f => !names.has(f.name)));
+    for (const folder of folders) {
+      try { await addFolder(folder.name, await readFolder(folder)); } catch (e) { alert(T`「${folder.name}」を開けませんでした: ${e.message}`); }
+    }
+  } finally { adding -= 1; }
 }
 
 /* ---------- ステージ ----------

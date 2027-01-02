@@ -53,7 +53,8 @@ class WinFormsTest(unittest.TestCase):
             winmenu.update({"items": {"section": {"can": True}}, "sections": [{"name": "保存"}]})
             sections = next(item for item in strip.Items[3].DropDownItems if item.Text == "Saved Sections")
             winmenu._fill_sections(winmenu._forms(), sections)
-            self.assertEqual(sections.DropDownItems[0].Text, "保存", "利用者が付けた名前は、そのまま出す")
+            saved = sections.DropDownItems[0]
+            self.assertEqual((saved.Text, saved.AccessibleName), ("保存", "保存"), "利用者が付けた名前は、そのまま出す")
 
     @mock.patch.object(language, "current", lambda: "ja")
     def test_build(self):

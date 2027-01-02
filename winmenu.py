@@ -209,7 +209,7 @@ def _fill_sections(WinForms, menu):
     menu.DropDownItems.Clear()
     for i, section in enumerate(_sections):
         item = _item(WinForms, ("", f"section:{i}", str(i + 1) if i < 9 else ""))
-        item.Text = str(section["name"])
+        item.Text = item.AccessibleName = str(section["name"])  # 利用者が付けた名前は訳さない
         item.Checked = bool(section.get("on"))
         item.Enabled = bool(_state.get("section", {}).get("can"))
         menu.DropDownItems.Add(item)

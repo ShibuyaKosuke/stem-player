@@ -24,6 +24,8 @@ MinVersion=10.0.17134
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 ShowLanguageDialog=no
+; 日本語だけだった前の版から更新するときも、Windows の言語に合わせる
+UsePreviousLanguage=no
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes

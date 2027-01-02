@@ -210,12 +210,36 @@ class UiTest(unittest.TestCase):
     def test_language_while_busy(self):
         self.open_song()
         self.page.click("#settings")
-        self.js("notice = '追加しています'")  # 曲を追加している途中で読み込み直すと、残りが追加されない
+        self.js("adding = 1")  # 曲を追加している途中で読み込み直すと、残りが追加されない
         self.page.select_option("#settings-language", "en")
         self.page.wait_for_function("document.querySelector('#settings-error').textContent.includes('終わってから')")
         self.assertEqual(self.page.input_value("#settings-language"), "auto")
         self.assertNotIn("language", separator.load_settings())
-        self.js("notice = ''")
+        # 言語を保存できなければ、直している途中のタブ譜も残る
+        self.js("adding = 0; $('settings-dialog').close(); startTabEdit(); changeTab(draft => ({ draft: draft.slice(1), selected: null }))")
+        draft = self.js("tab.editing.draft.length")
+        self.page.click("#settings")
+        with mock.patch.object(app.language, "choose", side_effect=OSError):
+            self.page.select_option("#settings-language", "en")
+            self.page.wait_for_function("document.querySelector('#settings-error').textContent.includes('設定を保存できませんでした')")
+        self.assertIn("保存せずにやめますか", self.dialogs[-1])
+        self.assertEqual(self.js("[tab.editing.draft.length, tabChanged(), $('settings-language').disabled]"), [draft, True, False])
+
+    def test_language_keeps_mixer(self):
+        self.open_song()
+        # 変えた直後の音量を保存してから読み込み直す。保存を待つ間は、選び直せない
+        self.js("changeKey(2); window.before = true; changeLanguage('en'); 0")
+        self.assertTrue(self.js("$('settings-language').disabled"))
+        self.page.wait_for_function("!window.before && typeof player !== 'undefined' && player.tracks.length && player.key === 2")
+        self.assertEqual(self.text("#play"), "Play")
+
+    def test_language_waits_for_folder(self):
+        self.js("""window.finish = null; addDropped({ files: [], items: [{ webkitGetAsEntry: () => (
+            { name: 'アルバム', isDirectory: true, createReader: () => ({ readEntries: done => { window.finish = () => done([]); } }) }) }] }); 0""")
+        self.page.wait_for_function("window.finish !== null")
+        self.assertEqual(self.js("[adding, notice]"), [1, ""])
+        self.js("finish()")
+        self.page.wait_for_function("!adding")
 
     # ---- 曲の一覧と再生 ----
     def test_open_and_play(self):

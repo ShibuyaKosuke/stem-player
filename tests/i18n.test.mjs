@@ -48,6 +48,7 @@ test('英語に、日本語の文字や、値の入れ忘れがない', () => {
     for (const [key, text] of Object.entries(list)) {
       assert.ok(!isJapanese(text) || ['言語 / Language', '日本語'].includes(key), `${part} の「${key}」: ${text}`);
       assert.deepEqual(places(text), places(key), `${part} の「${key}」の {0} などが合わない: ${text}`);
+      assert.ok(!/[{}]/.test(text.replace(/\{\d+(\|[^|{}]*\|[^|{}]*)?\}/g, '')), `${part} の「${key}」の { } の書き方: ${text}`);
     }
   }
 });
